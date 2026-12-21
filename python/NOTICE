@@ -1,0 +1,9 @@
+vow-check
+Copyright 2026 NotFully, under the Apache License 2.0
+
+The wheel for x86-64 Linux also has nine programs in vow_check/bin. They are built from the examples of
+https://github.com/NotFully/vow with Rattle (https://github.com/anthropics/rattle, commit 3237c1496) and hold parts of
+its standard library, which is Copyright 2026 Anthropic PBC, under the Apache License 2.0, and adapts work of others.
+Those notices and licenses are in third_party_notices.txt beside the programs.
+
+This project is unofficial, and isn't affiliated with Anthropic.

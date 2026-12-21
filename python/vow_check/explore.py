@@ -19,7 +19,8 @@ import threading
 import time
 
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
-HUNG = 5  # seconds until it counts as hung, when nobody else is left to wait for
+HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
+POLLS = 300  # stops of the code under test while everybody ends, after which time passes
 GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
 
 
@@ -39,12 +40,21 @@ class Hung(Exception):
 def where_from(watch):
     """Says whether a file belongs to the code under test: the given modules, or else whatever is under the current folder."""
     if watch is not None:
-        files = {os.path.abspath(inspect.getsourcefile(module)) for module in watch}
-        return lambda file: os.path.abspath(file) in files
+        files, folders = set(), []
+        for module in watch:
+            if hasattr(module, "__path__"):  # a package: every file in it
+                folders += [os.path.abspath(folder) + os.sep for folder in module.__path__]
+            else:
+                files.add(os.path.abspath(inspect.getsourcefile(module)))
+        return lambda file: not file.startswith("<") and (
+            os.path.abspath(file) in files or os.path.abspath(file).startswith(tuple(folders))
+        )
     here, mine = os.path.abspath(os.getcwd()) + os.sep, os.path.dirname(os.path.abspath(__file__)) + os.sep
     outside = ("site-packages", "dist-packages", f"{os.sep}lib{os.sep}python")
 
     def watched(file):
+        if file.startswith("<"):
+            return False  # <frozen os>, <string>: Python's own code, or code made by exec
         file = os.path.abspath(file)
         return file.startswith(here) and not file.startswith(mine) and not any(part in file for part in outside)
 
@@ -74,6 +84,10 @@ class World:
     def clock(self):
         """Seconds, like time.time(). Let your leases use it, since the explorer moves it on by hours."""
         return self.now
+
+    def sleep(self, seconds):
+        """Like time.sleep(), on this clock: it waits for nothing. Pauses between retries go faster with it."""
+        self.now += max(seconds, 0)
 
     @property
     def folder(self):
@@ -132,12 +146,18 @@ class Worker:
             return None  # `finally` may free its locks in peace
         if event == "line":
             self.place = file, line = frame.f_code.co_filename, frame.f_lineno
+            self.explorer.files.add(file)
             if self.ending or self.random.random() < self.explorer.stops:
                 self.pause(now=line not in headers_of_with(file))
         return self._line
 
     def pause(self, now=True):
-        """Lets the explorer decide what happens next. If the worker can't die `now`, it does so at its next line."""
+        """Lets the explorer decide what happens next. If the worker can't die `now`, it does so at its next line.
+        A thread that your code starts never stops: only the worker's own thread can wait for the explorer."""
+        if threading.current_thread() is not self.thread:
+            if self.dead:
+                raise Crash
+            return
         if not self.ending:
             self._say("paused")
             self._wait()
@@ -157,7 +177,8 @@ class Explorer:
         self.random, self.world, self.watched, self.limit = random.Random(seed), world, watched, workers
         self.stops = self.random.choice([0.05, 0.2, 0.5])
         self.news, self.live, self.count = queue.Queue(), [], 0
-        self.lock, self.events, self.last, self.died = threading.Lock(), [], None, False
+        self.lock, self.events, self.last, self.died, self.files = threading.Lock(), [], None, False, set()
+        self.at_work = set()  # those who are inside the work: they go first, and the clock waits for them
 
     def note(self, worker, text):
         self.events.append((worker.name if worker else None, text, worker.place if worker else None))
@@ -210,11 +231,17 @@ class Explorer:
         self._listen(self.live[0], PATIENCE)
 
     def finish(self, order="go", until=lambda: False):
-        """Lets everybody end."""
-        quiet = time.monotonic() + self._hung()
+        """Lets everybody end. Code that polls for a lease of a dead worker gets an hour of the clock at each of its
+        later stops, so that the lease ends; code that still doesn't end hangs."""
+        quiet, turns = time.monotonic() + self._hung(), 0
         while self.live and not until():
-            ready = self.waiting()
+            ready = sorted(self.waiting(), key=lambda worker: worker not in self.at_work)
             if ready:
+                turns += 1
+                if turns > 2 * POLLS:
+                    raise Hung(ready[0].place)
+                if turns > POLLS and not self.at_work & set(self.live):
+                    self.world.now += 3600
                 self.resume(ready[0], order)
                 quiet = time.monotonic() + self._hung()
             else:

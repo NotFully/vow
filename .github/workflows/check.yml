@@ -25,3 +25,11 @@ jobs:
           tools/new.sh fresh
           tools/build.py examples/fresh
           test "$(printf 'fresh\nsend\nsend\n\n' | bin/fresh | xargs)" = "notice sent_before"
+      - name: The package installs anywhere, and finds its own example
+        run: |
+          pipx install uv==0.12.1
+          tools/wheel.sh
+          python3 -m venv "$RUNNER_TEMP/linux" && "$RUNNER_TEMP/linux/bin/pip" -q install dist/*manylinux*.whl
+          python3 -m venv "$RUNNER_TEMP/any" && "$RUNNER_TEMP/any/bin/pip" -q install dist/*-any.whl
+          cd / && "$RUNNER_TEMP/linux/bin/vow-check" | tee "$RUNNER_TEMP/out" && grep -q "the proved core agrees" "$RUNNER_TEMP/out"
+          "$RUNNER_TEMP/any/bin/vow-check" | tee "$RUNNER_TEMP/out" && grep -q "the plain model" "$RUNNER_TEMP/out"

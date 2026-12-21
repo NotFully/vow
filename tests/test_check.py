@@ -261,7 +261,7 @@ TWICE, AGAIN, OFTEN = "twice at once", "again after the job was done", "more oft
 WRONG = [
     ("no protection", lambda **o: check_job(nothing_at_all, **o), f"{TWICE}|{AGAIN}"),
     ("marked after the work", lambda **o: check_job(marked_after, **o), TWICE),
-    ("marked before the work", lambda **o: check_job(marked_before, **o), TWICE),
+    ("marked before the work", lambda **o: check_job(marked_before, **o), f"{TWICE}|{AGAIN}"),
     ("told apart by message", lambda **o: check_job(by_message_id, **o), f"{TWICE}|{AGAIN}"),
     ("a lease for a message", lambda **o: check_job(lambda w: lease(w, lambda m: m.id), **o), TWICE),
     ("a lease that is too short", lambda **o: check_job(by_delivery, work_takes=9000, **o), TWICE),

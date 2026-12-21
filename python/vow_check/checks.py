@@ -7,7 +7,7 @@ import os
 import time
 
 from .client import Core
-from .explore import Explorer, Hung, World, where_from
+from .explore import Crash, Explorer, Hung, World, where_from
 from .models import MODELS
 
 Message = collections.namedtuple("Message", "id delivery")
@@ -22,10 +22,14 @@ class Broken(AssertionError):
     """Your code did what the proved core forbids. The text tells how."""
 
 
-class Report(collections.namedtuple("Report", "runs acts crashes proved")):
+class Report(collections.namedtuple("Report", "runs acts crashes proved errors files")):
+    """What the checker did. `errors` counts the times your code ended with an error of its own, and `files` are those
+    where workers were stopped."""
+
     def __str__(self):
-        judge = "the proved core" if self.proved else "a plain model, which is tested against the proved core"
-        return f"{self.runs} runs, {self.crashes} crashes, {self.acts} times it was done or given out: {judge} agrees with all."
+        judge = "the proved core" if self.proved else "the plain model (tested against the proved core)"
+        errors = f", {self.errors} errors of your code" if self.errors else ""
+        return f"{self.runs} runs, {self.crashes} crashes{errors}, {self.acts} times it was done or given out: {judge} agrees with all."
 
 
 def proved():
@@ -50,6 +54,7 @@ class _Run:
     def __init__(self, core, start, seed, make, watched, workers):
         self.core, self.start, self.seed, self.commands, self.said = core, start, seed, [], []
         self.world, self.broken, self.acts, self.crashes, self.worked = World(), None, 0, 0, False
+        self.completed, self.errors, self.error = 0, 0, None
         self.explorer = Explorer(seed, self.world, watched, workers)
         self.random = self.explorer.random
         self.code = make(self.world)
@@ -68,6 +73,7 @@ class _Run:
 
 
 def _explore(core, start, make, drive, runs, seconds, seed, watch, workers):
+    __tracebackhide__ = True  # pytest shows the story, and not our code
     gc.collect()
     gc.freeze()  # so that collecting what each dead worker leaves takes no time
     try:
@@ -77,6 +83,7 @@ def _explore(core, start, make, drive, runs, seconds, seed, watch, workers):
 
 
 def _explore_all(core, start, make, drive, runs, seconds, seed, watched, workers):
+    __tracebackhide__ = True  # pytest shows the story, and not our code
     began = time.monotonic()
     seeds = [seed] if seed is not None else range(runs)
     done, worst, until, stuck = [], None, None, []
@@ -91,7 +98,7 @@ def _explore_all(core, start, make, drive, runs, seconds, seed, watched, workers
             if run.crashes:  # the dead one may have kept a lock of this process, so this run says nothing
                 stuck.append(*error.args)
                 continue
-            run.broken = run.broken or f"A worker never came to an end, at {_place(*error.args)}"
+            run.broken = run.broken or f"A worker never came to an end, or said nothing for 30 seconds, at {_place(*error.args)}"
         finally:
             run.close()
         done.append(run)
@@ -105,7 +112,24 @@ def _explore_all(core, start, make, drive, runs, seconds, seed, watched, workers
         raise RuntimeError(f"most runs came to nothing: workers wait for one that died, at {_place(stuck[0])}")
     if worst:
         raise Broken(_story(worst))
-    return Report(len(done), sum(run.acts for run in done), sum(run.crashes for run in done), proved())
+    if any(getattr(run, "gave_back", None) == 0 and "brings one back" in str(run.explorer.events) for run in done) and not any(
+        getattr(run, "gave_back", 0) for run in done
+    ):
+        raise RuntimeError(f"`give_back` never came to a normal end, so nothing came back. It said: {_last_error(done)!r}")
+    if done and not any(run.acts for run in done):
+        raise RuntimeError(f"your code never called `work`, so nothing was checked. It said: {_last_error(done)!r}")
+    if done and not any(run.completed for run in done):
+        error = _last_error(done)
+        raise RuntimeError(f"your code never came to a normal end after the work, so nothing was checked. It said: {error!r}")
+    files = sorted({os.path.basename(file) for run in done for file in run.explorer.files})
+    if done and not files:
+        raise RuntimeError("workers never came to a line of your code. Pass `watch` with the modules that hold it")
+    return Report(len(done), sum(run.acts for run in done), sum(run.crashes for run in done), proved(),
+                  sum(run.errors for run in done), files)
+
+
+def _last_error(runs):
+    return next((run.error for run in reversed(runs) if run.error), None)
 
 
 def _place(place):
@@ -118,7 +142,12 @@ def _place(place):
 
 def _story(run):
     lines = [run.broken + ".", ""]
-    for number, (worker, text, place) in enumerate(run.explorer.events, 1):
+    events = run.explorer.events
+    kept = [
+        event for i, event in enumerate(events)
+        if event[1] != "stands still" or next((e[1] for e in events[i + 1:] if e[0] == event[0]), None) != "stands still"
+    ]
+    for number, (worker, text, place) in enumerate(kept, 1):
         lines.append(f"{number:3}. {worker + ' ' if worker else ''}{text}" + (f"\n       at {_place(place)}" if place else ""))
     lines += ["", f"The core was told: {', '.join(run.commands)}", f"To see it again, pass seed={run.seed}"]
     return "\n".join(lines)
@@ -141,18 +170,25 @@ def check_job(make, *, limit=None, runs=2000, seconds=10, seed=None, watch=None,
 
     `must_finish` also checks that the job doesn't get stuck once the crashes are over.
     """
+    __tracebackhide__ = True  # pytest shows the story, and not our code
+    if limit is not None and must_finish:
+        raise ValueError("`must_finish` and `limit` together: code that counts a try before the work may use up its tries"
+                         " without the checker seeing them, and then it rightly stops")
+    if limit is not None and not 1 <= limit <= 10:
+        raise ValueError("this search reaches limits from 1 to 10. A test needs no bigger one")
     return _explore(
         "job", f"job {MANY if limit is None else limit}", make,
-        lambda run: _drive_job(run, work_takes, must_finish), runs, seconds, seed, watch, workers,
+        lambda run: _drive_job(run, work_takes, must_finish, limit), runs, seconds, seed, watch, workers,
     )
 
 
-def _drive_job(run, work_takes, must_finish):
+def _drive_job(run, work_takes, must_finish, limit):
     explorer, r, ids, tries = run.explorer, run.random, [], {}
 
     def attempt(message, tame=False):
         def action(mine):
             def before(worker):
+                explorer.at_work.add(worker)
                 with explorer.lock:
                     answer = run.tell("next")
                     if answer[0] == "run":
@@ -169,7 +205,7 @@ def _drive_job(run, work_takes, must_finish):
                     run.world.now += took
                     explorer.note(worker, f"is at it for {_span(took)}")
                 worker.pause()
-                if not tame and worker.random.random() < 0.1:
+                if not tame and worker.random.random() < failing:
                     explorer.note(worker, "sees its work fail")
                     failed(worker)
                     raise WorkFailed("the checker let this fail")
@@ -177,14 +213,20 @@ def _drive_job(run, work_takes, must_finish):
 
             def work(*_arguments, **_named):
                 worker = explorer.calling(mine)
-                before(worker)
-                after(worker)
+                if worker.dead:
+                    raise Crash  # a dead process does nothing more, even if its code caught its death
+                try:
+                    before(worker)
+                    after(worker)
+                finally:
+                    explorer.at_work.discard(worker)
+                return _NOTHING
 
             async def async_work(*_arguments, **_named):
                 work()
 
             result = run.code(message, async_work if inspect.iscoroutinefunction(run.code) else work)
-            return _then(result, lambda: done(mine))
+            return _then(result, lambda: done(mine, True))
 
         return action
 
@@ -193,8 +235,9 @@ def _drive_job(run, work_takes, must_finish):
             if worker in tries:
                 run.tell(f"failed {tries.pop(worker)}")
 
-    def done(worker):
+    def done(worker, normally=False):
         with explorer.lock:
+            run.completed += normally and worker in tries  # a normal end after its own work
             if worker in tries:
                 run.tell(f"done {tries.pop(worker)}")
                 explorer.note(worker, "has done the job")
@@ -204,7 +247,8 @@ def _drive_job(run, work_takes, must_finish):
 
         def on_error(error):
             failed(worker)
-            if not isinstance(error, WorkFailed):
+            if not isinstance(error, WorkFailed):  # a failure that the checker made isn't your code's
+                run.errors, run.error = run.errors + 1, error
                 explorer.note(worker, f"ends with {type(error).__name__}: {str(error)[:80]}")
 
         def on_death():
@@ -214,8 +258,10 @@ def _drive_job(run, work_takes, must_finish):
         worker.on_death, worker.on_error = on_death, on_error
         return worker
 
-    messages = 0
-    for _ in range(r.randint(2, 40)):
+    # To go past a limit, a run needs many tries that fail, so some runs fail nearly always.
+    failing = r.choice([0.1, 0.5, 0.9]) if limit else 0.1
+    messages, most = 0, max(6, 3 * (limit or 0) + 4)
+    for _ in range(r.randint(2, 40 + 16 * (limit or 0))):
         if run.broken:
             break
         ready = explorer.waiting()
@@ -223,7 +269,7 @@ def _drive_job(run, work_takes, must_finish):
             passed = r.choice([1, 30, 600, 7200, 90000])
             run.world.now += passed
             explorer.note(None, f"{_span(passed)} pass")
-        if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and messages < 6:
+        if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and messages < most:
             messages += 1
             again = bool(ids) and r.random() < 0.7
             ids.append(r.choice(ids) if again else f"message-{len(set(ids)) + 1}")
@@ -247,6 +293,22 @@ def _drive_job(run, work_takes, must_finish):
             if run.broken or _settled(run):
                 return
         run.broken = "The job got stuck: the work never went well, and nobody does it any more"
+
+
+class _Nothing:
+    """What `work` returns: nothing, which `await` also takes, for an async handler that awaits a work that isn't."""
+
+    def __await__(self):
+        return iter(())
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "None"
+
+
+_NOTHING = _Nothing()
 
 
 def _dies(run, worker):
@@ -297,6 +359,9 @@ def check_limit(make, limit, *, runs=2000, seconds=10, seed=None, watch=None, wo
     `make(world, limit)` sets up storage with `limit` of them and returns `take()`, which says yes with something true.
     Or it returns `(take, give_back)`. Then what was taken comes back now and then, and may be given out once more.
     """
+    __tracebackhide__ = True  # pytest shows the story, and not our code
+    if not 0 <= limit <= 30:
+        raise ValueError("this search reaches limits from 0 to 30. Test with a small one")
     return _explore(
         "stock", f"stock {limit}", lambda world: make(world, limit), lambda run: _drive_limit(run, limit),
         runs, seconds, seed, watch, workers,
@@ -306,7 +371,11 @@ def check_limit(make, limit, *, runs=2000, seconds=10, seed=None, watch=None, wo
 def _drive_limit(run, limit):
     explorer, r = run.explorer, run.random
     take, give_back = run.code if isinstance(run.code, tuple) else (run.code, None)
-    held = [0]
+    held, returned = [0], [0]
+
+    def returns():
+        """Give-backs that are under way and haven't counted yet."""
+        return sum(1 for worker in explorer.live if worker.action is returning and worker.state == "ready")
 
     def taking(worker):
         result = take()
@@ -319,6 +388,7 @@ def _drive_limit(run, limit):
         given(worker, result)
 
     def given(worker, result):
+        run.completed += 1
         if not result:
             explorer.note(worker, "is told no")
             return
@@ -331,20 +401,24 @@ def _drive_limit(run, limit):
     def returning(worker):
         # From here on it may be given out again, even if this worker dies on the way.
         with explorer.lock:
+            held[0] -= 1
             run.tell("return 1")
             explorer.note(worker, "brings one back")
-        return give_back()
+        result = give_back()
+        returned[0] += 1
+        return result
 
     started = 0
-    for _ in range(r.randint(5, 60)):
+    for _ in range(r.randint(5, 60 + 6 * limit)):
         if run.broken:
             return
         ready = explorer.waiting()
-        if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and started < limit + 6:
+        if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and started < 2 * limit + 6:
             started += 1
-            back = give_back and held[0] and r.random() < 0.4
-            held[0] -= bool(back)
-            _mortal(run, explorer.start(returning if back else taking))
+            back = give_back and held[0] - returns() > 0 and r.random() < 0.4
+            worker = explorer.start(returning if back else taking)
+            _mortal(run, worker)
+            worker.on_error = lambda error: (setattr(run, "errors", run.errors + 1), setattr(run, "error", error))
         elif ready:
             worker = r.choice(ready)
             explorer.resume(worker, "die" if worker.state == "paused" and r.random() < 0.05 else "go")
@@ -353,6 +427,7 @@ def _drive_limit(run, limit):
         else:
             break
     explorer.finish()
+    run.gave_back = returned[0]
 
 
 __all__ = ["Broken", "Message", "Report", "WorkFailed", "check_job", "check_limit", "proved"]

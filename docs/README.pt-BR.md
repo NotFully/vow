@@ -20,7 +20,7 @@ Você prova que um único passo cumpre a promessa. A biblioteca prova que qualqu
 > [!WARNING]
 > Isto é um experimento. Rattle é uma prévia de pesquisa, sem manutenção nem auditoria. Não confie dinheiro de verdade a ela.
 
-**Conteúdo:** [Por quê](#por-quê) · [Como funciona](#como-funciona) · [Início rápido](#início-rápido) · [Para que serve](#para-que-serve) · [Seu primeiro processo](#seu-primeiro-processo) · [Promessas](#promessas) · [Exemplos](#exemplos) · [Usando no seu serviço](#usando-no-seu-serviço) · [O que não está provado](#o-que-não-está-provado) · [Perguntas frequentes](#perguntas-frequentes) · [Estrutura](#estrutura)
+**Conteúdo:** [Por quê](#por-quê) · [Como funciona](#como-funciona) · [Início rápido](#início-rápido) · [Verifique o seu próprio código](#verifique-o-seu-próprio-código) · [Para que serve](#para-que-serve) · [Seu primeiro processo](#seu-primeiro-processo) · [Promessas](#promessas) · [Exemplos](#exemplos) · [Usando no seu serviço](#usando-no-seu-serviço) · [O que não está provado](#o-que-não-está-provado) · [Perguntas frequentes](#perguntas-frequentes) · [Estrutura](#estrutura)
 
 ## Por quê
 
@@ -52,6 +52,37 @@ tools/setup.sh
 ```
 
 A Anthropic não publica binários, então `setup.sh` baixa o compilador do [rattleup](https://github.com/mikamika06/rattleup), uma compilação não oficial. Ele confere o SHA-256 que [várias pessoas](https://github.com/anthropics/rattle/issues/13) obtiveram ao compilar o mesmo commit por conta própria. `check.sh` leva alguns minutos.
+
+## Verifique o seu próprio código
+
+Dá para usar os núcleos provados sem Rattle, sem compilador e sem escrever nenhuma prova. O `vow-check` é um pacote Python de meio megabyte que derruba o **seu** código, provoca corridas nele e pergunta a um núcleo provado se o que aconteceu era permitido.
+
+```sh
+pip install vow-check
+```
+
+```python
+from vow_check import check_job
+
+def test_a_receipt_goes_out_once():
+    def make(world):
+        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+
+    check_job(make)
+```
+
+```text
+The work was done twice at once.
+
+  1. worker 1 gets message-1
+  2. worker 1 does the work, try 1
+       at mailer.py:15  `send(order_id)`
+  3. worker 2 gets message-2
+  4. worker 2 does the work AGAIN
+       at mailer.py:15  `send(order_id)`
+```
+
+A busca é aleatória, então "nada encontrado" é um bom sinal, e não uma prova. No macOS, no Windows e em ARM, quem julga são modelos comuns das mesmas regras. O resto está no [guia](CHECK.md) (em inglês).
 
 ## Para que serve
 

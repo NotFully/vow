@@ -20,7 +20,7 @@ You prove that a single step keeps the promise. The library proves that every hi
 > [!WARNING]
 > This is an experiment. Rattle is a research preview that is unmaintained and unaudited. Don't trust real money to it.
 
-**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [What it fits](#what-it-fits) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
+**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Check your own code](#check-your-own-code) · [What it fits](#what-it-fits) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
 
 ## Why
 
@@ -52,6 +52,37 @@ tools/setup.sh
 ```
 
 Anthropic publishes no binaries, so `setup.sh` downloads the compiler from [rattleup](https://github.com/mikamika06/rattleup), an unofficial build. It checks the SHA-256 that [several people reported](https://github.com/anthropics/rattle/issues/13) after building the same commit themselves. `check.sh` takes a few minutes.
+
+## Check your own code
+
+You can use the proved cores without Rattle, a compiler or a line of proof. `vow-check` is a Python package of half a megabyte that crashes and races **your** code, and asks a proved core whether what happened was allowed.
+
+```sh
+pip install vow-check
+```
+
+```python
+from vow_check import check_job
+
+def test_a_receipt_goes_out_once():
+    def make(world):
+        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+
+    check_job(make)
+```
+
+```text
+The work was done twice at once.
+
+  1. worker 1 gets message-1
+  2. worker 1 does the work, try 1
+       at mailer.py:15  `send(order_id)`
+  3. worker 2 gets message-2
+  4. worker 2 does the work AGAIN
+       at mailer.py:15  `send(order_id)`
+```
+
+It searches at random, so "nothing found" is a good sign and not a proof. On macOS, Windows and ARM, plain models of the same rules are the judge. [The guide](docs/CHECK.md) has the rest.
 
 ## What it fits
 

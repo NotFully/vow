@@ -11,6 +11,7 @@ done
 python3 tests/test_programs.py
 python3 python/example_host.py
 python3 tests/test_hosts.py
+python3 tests/test_check.py
 if [ "${1:-}" = --full ]; then
   python3 tests/test_mutants.py
 fi

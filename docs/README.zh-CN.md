@@ -20,7 +20,7 @@
 > [!WARNING]
 > 这是一个实验。Rattle 是研究预览版，无人维护，也未经审计。请不要把真实资金交给它。
 
-**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [适用范围](#适用范围) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
+**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [检查你自己的代码](#检查你自己的代码) · [适用范围](#适用范围) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
 
 ## 为什么
 
@@ -52,6 +52,37 @@ tools/setup.sh
 ```
 
 Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](https://github.com/mikamika06/rattleup) 下载非官方构建的编译器，并核对其 SHA-256。[多位用户](https://github.com/anthropics/rattle/issues/13)自行构建同一提交后报告了相同的值。`check.sh` 需要几分钟。
+
+## 检查你自己的代码
+
+不需要 Rattle，不需要编译器，也不用写一行证明，就能用上这些经过证明的核心。`vow-check` 是一个半兆字节的 Python 包：它让**你的**代码崩溃、让多个 worker 互相竞争，再问经过证明的核心，发生的事情是否被允许。
+
+```sh
+pip install vow-check
+```
+
+```python
+from vow_check import check_job
+
+def test_a_receipt_goes_out_once():
+    def make(world):
+        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+
+    check_job(make)
+```
+
+```text
+The work was done twice at once.
+
+  1. worker 1 gets message-1
+  2. worker 1 does the work, try 1
+       at mailer.py:15  `send(order_id)`
+  3. worker 2 gets message-2
+  4. worker 2 does the work AGAIN
+       at mailer.py:15  `send(order_id)`
+```
+
+搜索是随机的，所以“什么也没找到”是好兆头，不是证明。在 macOS、Windows 和 ARM 上，由同样规则的普通模型来判断。其余内容见[指南](CHECK.md)（英文）。
 
 ## 适用范围
 
