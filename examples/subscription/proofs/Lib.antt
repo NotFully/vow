@@ -1,0 +1,47 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.subscription.crate.needs use bill-returns-clause-once-goal, bill-returns-clause-stopped-goal
+from Rattle.subscription.specs use IsntResume, Valid, charged, charges, step
+from Rattle.subscription.types use Command, Effect, Subscription
+use Rattle.subscription.types as types
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, Stops, at_most, silent
+
+pub ruleset default_tactic = auto
+
+-- A period can still be charged if it isn't behind `next`.
+abbrev left : ℕ → Subscription → ℕ
+left period it = cond (ltb period it.next) 0 1
+
+stays : Stays step Valid
+stays _ _ _ = omega
+
+once : (period : ℕ) → Affords step Valid (left period) (charges period) (λ _. 0)
+once period it (types.Command.Due _) ok = grind
+once period it types.Command.Cancel ok = grind
+once period it types.Command.Resume ok = grind
+
+pub bill-returns-clause-once {𝓁} : bill-returns-clause-once-goal {𝓁}
+bill-returns-clause-once known period =
+    rw known.run.ensures.value (
+      at_most step Valid (left period) (charges period) stays (once period) _ known.args.history.now omega 1 grind)
+
+abbrev Quiet : Subscription → Type 0
+Quiet it = it.active ≡ false
+
+stops : Stops step Valid Quiet IsntResume charged types.Command.Cancel
+stops it ok = (refl, refl)
+
+hushed : Hushed step Valid Quiet IsntResume charged
+hushed it (types.Command.Due _) ok calm _ = (grind, grind)
+hushed it types.Command.Cancel ok calm _ = (refl, refl)
+hushed it types.Command.Resume ok calm never = absurd (omega never)
+
+pub bill-returns-clause-stopped {𝓁} : bill-returns-clause-stopped-goal {𝓁}
+bill-returns-clause-stopped known before after is none =
+    rw (known.run.ensures.value, is) (
+      silent step Valid Quiet IsntResume charged stays types.Command.Cancel stops hushed _ before after omega none)

@@ -1,0 +1,46 @@
+//! NAME: a process that sends its notice at most once. Change the state, commands and effects to yours.
+
+#![targets("x86_64-linux")]
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command { Send }
+
+#[derive(Clone, Copy)]
+pub enum Effect { Nothing, Notice }
+
+#[derive(Clone, Copy)]
+pub struct State { sent: bool }
+
+impl Process for State {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (State, Effect) {
+        match command {
+            Command::Send => {
+                if self.sent {
+                    return (self, Effect::Nothing);
+                }
+                (State { sent: true }, Effect::Notice)
+            }
+        }
+    }
+}
+
+/// The promises: they hold for every history of commands.
+#[total]
+pub fn decide(history: &[Command]) -> Vec<Effect>
+    ensures once { specs.total specs.notices result ≤ 1 }
+{
+    vow::run(State { sent: false }, history)
+}
+
+fn main() -> u8 {
+    let out = decide(&[Command::Send, Command::Send]);
+    if out.len() == 2 { 0 } else { 1 }
+}

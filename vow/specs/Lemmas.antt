@@ -1,0 +1,2 @@
+-- What a user of the library proves with.
+pub mod Promises

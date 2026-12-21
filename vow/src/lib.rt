@@ -1,0 +1,52 @@
+//! Processes that keep their promises.
+//!
+//! A process is a state, commands and effects, with a pure step. Whoever writes one proves things of a
+//! single step, and `Lemmas/Promises.antt` makes them true of every history of commands.
+
+#![targets("x86_64-linux")]
+
+pub trait Process: Copy {
+    type Command: Copy;
+    type Effect: Drop;
+
+    /// What is always true of a state that a history leads to.
+    ghost valid: { Self → Type 0 };
+    /// What a step does, as the spec has it.
+    ghost step: { Self → Self-Command → Self × Self-Effect };
+
+    fn apply(self, command: Self::Command) -> (Self, Self::Effect)
+        requires { valid self }
+        ensures is { result ≡ step self command }
+        ensures stays { valid result.0 };
+}
+
+/// Runs a whole history, and returns every effect in order.
+pub fn run<P: Process>(start: P, history: &[P::Command]) -> Vec<P::Effect>
+    requires { P-Process.valid start }
+    ensures { result ≡ specs.effects P-Process.step start history.now }
+    total_if { (state : _) (command : _) → P-Process.apply-total_if this-call state command }
+    panics_only_if { specs.SomeStep λ state command. P-Process.apply-allows this-call state command panic }
+{
+    let mut state = start;
+    let mut out = Vec::new();
+    for &command in history {
+        let (next, effect) = state.apply(command);
+        state = next;
+        out.push(effect);
+    }
+    out
+}
+
+/// The state after a history, for a host that restarts and has only its log of commands.
+pub fn recover<P: Process>(start: P, history: &[P::Command]) -> P
+    requires { P-Process.valid start }
+    ensures is { result ≡ specs.replay P-Process.step start history.now }
+    ensures stays { P-Process.valid result }
+{
+    let mut state = start;
+    for &command in history {
+        let (next, _effect) = state.apply(command);
+        state = next;
+    }
+    state
+}

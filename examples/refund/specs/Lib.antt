@@ -1,0 +1,46 @@
+-- What the refund of a ticket has to do. This is the file for a person to read.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.refund.types use Command, Effect, Refund, Stage
+use Rattle.refund.types as types
+pub from Rattle.vow.specs.Lemmas.Promises use Every, total
+
+abbrev pub Valid : Refund → Type 0
+Valid _ = 0 ≤ 0
+
+abbrev to : Refund → Stage → Refund
+to it stage = record { price = it.price; stage = stage }
+
+-- What happens in a stage, for each command.
+abbrev pub moves : Refund → Stage → Command → Refund × Effect
+moves it types.Stage.New types.Command.Next = (to it types.Stage.Asked, types.Effect.AskProvider)
+moves it types.Stage.Asked types.Command.Next = (to it types.Stage.Asked, types.Effect.AskProvider)
+moves it types.Stage.Accepted types.Command.Next = (to it types.Stage.AtBank, types.Effect.SendBack it.price)
+moves it types.Stage.AtBank types.Command.Next = (to it types.Stage.AtBank, types.Effect.CheckByHand)
+moves it types.Stage.Asked types.Command.ProviderAccepted = (to it types.Stage.Accepted, types.Effect.Nothing)
+moves it types.Stage.Asked types.Command.ProviderRefused = (to it types.Stage.New, types.Effect.Nothing)
+moves it types.Stage.AtBank types.Command.BankDone = (to it types.Stage.Closed, types.Effect.Nothing)
+moves it types.Stage.AtBank types.Command.BankFailed = (to it types.Stage.Closed, types.Effect.CheckByHand)
+moves it stage _ = (to it stage, types.Effect.Nothing)
+
+abbrev pub step : Refund → Command → Refund × Effect
+step it command = moves it it.stage command
+
+abbrev pub asks_bank : Effect → ℕ
+asks_bank = elim [ types.Effect.SendBack _ ↦ 1 | types.Effect.Nothing ↦ 0 | types.Effect.AskProvider ↦ 0 | types.Effect.CheckByHand ↦ 0 ]
+
+abbrev pub sent : Effect → ℕ
+sent = elim [ types.Effect.SendBack amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.AskProvider ↦ 0 | types.Effect.CheckByHand ↦ 0 ]
+
+abbrev pub IsntAccepted : Command → Type 0
+IsntAccepted = elim [
+  | types.Command.ProviderAccepted ↦ 1 ≤ 0
+  | types.Command.Next ↦ 0 ≤ 0
+  | types.Command.ProviderRefused ↦ 0 ≤ 0
+  | types.Command.BankDone ↦ 0 ≤ 0
+  | types.Command.BankFailed ↦ 0 ≤ 0
+  ]
+
+abbrev pub NeverAccepted : List Command → Type 0
+NeverAccepted = Every IsntAccepted

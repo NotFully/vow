@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.order.crate.needs use settle-returns-clause-money-goal, settle-returns-clause-once-goal
+from Rattle.order.specs use Valid, bought, received, sent, step
+from Rattle.order.types use Command, Effect, Order
+use Rattle.order.types as types
+from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, at_most, covered
+
+pub ruleset default_tactic = auto
+
+-- Everything from here on is about one step.
+stays : Stays step Valid
+stays order (types.Command.Pay _ _) ok = grind
+stays order types.Command.Cancel ok = grind
+stays order (types.Command.Refund _) ok = grind
+
+once : Affords step Valid (λ order. cond order.paid 0 1) bought (λ _. 0)
+once order (types.Command.Pay _ _) ok = grind
+once order types.Command.Cancel ok = grind
+once order (types.Command.Refund _) ok = grind
+
+money : Affords step Valid (λ order. cond order.paid (order.due - order.refunded) 0) sent received
+money order (types.Command.Pay _ _) ok = grind
+money order types.Command.Cancel ok = grind
+money order (types.Command.Refund _) ok = grind
+
+pub settle-returns-clause-once {𝓁} : settle-returns-clause-once-goal {𝓁}
+settle-returns-clause-once known = 
+    rw known.run.ensures.value (
+      at_most step Valid (λ order. cond order.paid 0 1) bought stays once _ known.args.history.now omega 1 omega)
+
+pub settle-returns-clause-money {𝓁} : settle-returns-clause-money-goal {𝓁}
+settle-returns-clause-money known = 
+    rw known.run.ensures.value (
+      covered step Valid (λ order. cond order.paid (order.due - order.refunded) 0) sent received stays money _
+        known.args.history.now omega refl)

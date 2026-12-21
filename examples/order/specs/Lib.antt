@@ -1,0 +1,37 @@
+-- What an order has to do. This is the file for a person to read.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.order.types use Command, Effect, Order
+use Rattle.order.types as types
+pub from Rattle.vow.specs.Lemmas.Promises use total
+
+abbrev pub Valid : Order → Type 0
+Valid order = order.refunded ≤ order.due
+
+abbrev pub step : Order → Command → Order × Effect
+step order (types.Command.Pay id amount) =
+    cond (order.paid && eqb id order.payment) (order, types.Effect.Nothing)
+      (cond (order.paid || (order.cancelled || not (eqb amount order.due))) (order, types.Effect.Review id)
+        (record { due = order.due; payment = id; paid = true; cancelled = false; refunded = 0 },
+          types.Effect.Issue amount))
+step order types.Command.Cancel =
+    cond order.paid (order, types.Effect.Nothing)
+      (record { due = order.due; payment = 0; paid = false; cancelled = true; refunded = 0 },
+        types.Effect.Nothing)
+step order (types.Command.Refund amount) =
+    cond (not order.paid || (eqb amount 0 || ltb (order.due - order.refunded) amount)) (order, types.Effect.Nothing)
+      (record {
+          due = order.due; payment = order.payment; paid = true; cancelled = false;
+          refunded = order.refunded + amount
+        }, types.Effect.SendBack amount)
+
+-- What the promises count.
+abbrev pub bought : Effect → ℕ
+bought = elim [ types.Effect.Issue _ ↦ 1 | types.Effect.Nothing ↦ 0 | types.Effect.SendBack _ ↦ 0 | types.Effect.Review _ ↦ 0 ]
+
+abbrev pub received : Effect → ℕ
+received = elim [ types.Effect.Issue amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.SendBack _ ↦ 0 | types.Effect.Review _ ↦ 0 ]
+
+abbrev pub sent : Effect → ℕ
+sent = elim [ types.Effect.SendBack amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.Issue _ ↦ 0 | types.Effect.Review _ ↦ 0 ]

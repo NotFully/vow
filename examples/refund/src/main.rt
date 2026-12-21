@@ -1,0 +1,92 @@
+//! The refund of one ticket: the provider takes it back first, and the bank is asked once at most,
+//! even if the host dies at any point and starts again.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// Go on: a person asked for the refund, or the host came back after a crash.
+    Next,
+    ProviderAccepted,
+    ProviderRefused,
+    BankDone,
+    BankFailed,
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect { Nothing, AskProvider, SendBack(u64), CheckByHand }
+
+#[derive(Clone, Copy)]
+pub enum Stage {
+    New,
+    /// The provider was asked, and hasn't answered.
+    Asked,
+    /// The provider has the ticket back, so the money can go.
+    Accepted,
+    /// The bank may have been asked. Nobody asks it again.
+    AtBank,
+    Closed,
+}
+
+#[derive(Clone, Copy)]
+pub struct Refund { price: u64, stage: Stage }
+
+impl Process for Refund {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Refund, Effect) {
+        let price = self.price;
+        match command {
+            Command::Next => match self.stage {
+                Stage::New => (Refund { price, stage: Stage::Asked }, Effect::AskProvider),
+                Stage::Asked => (Refund { price, stage: Stage::Asked }, Effect::AskProvider),
+                Stage::Accepted => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price)),
+                Stage::AtBank => (Refund { price, stage: Stage::AtBank }, Effect::CheckByHand),
+                Stage::Closed => (Refund { price, stage: Stage::Closed }, Effect::Nothing),
+            },
+            Command::ProviderAccepted => match self.stage {
+                Stage::Asked => (Refund { price, stage: Stage::Accepted }, Effect::Nothing),
+                _ => (self, Effect::Nothing),
+            },
+            Command::ProviderRefused => match self.stage {
+                Stage::Asked => (Refund { price, stage: Stage::New }, Effect::Nothing),
+                _ => (self, Effect::Nothing),
+            },
+            Command::BankDone => match self.stage {
+                Stage::AtBank => (Refund { price, stage: Stage::Closed }, Effect::Nothing),
+                _ => (self, Effect::Nothing),
+            },
+            Command::BankFailed => match self.stage {
+                Stage::AtBank => (Refund { price, stage: Stage::Closed }, Effect::CheckByHand),
+                _ => (self, Effect::Nothing),
+            },
+        }
+    }
+}
+
+/// `external` is false for a ticket of our own, which no provider has to take back.
+#[total]
+pub fn refund(price: u64, external: bool, history: &[Command]) -> Vec<Effect>
+    ensures once { specs.total specs.asks_bank result ≤ 1 }
+    ensures money { specs.total specs.sent result ≤ price }
+    ensures provider_first { external ≡ true → specs.NeverAccepted history.now → specs.total specs.asks_bank result ≡ 0 }
+{
+    vow::run(Refund { price, stage: if external { Stage::New } else { Stage::Accepted } }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    match host::serve() {
+        Ok(status) => status,
+        Err(_) => 1,
+    }
+}

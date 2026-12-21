@@ -1,0 +1,19 @@
+-- What NAME has to do. This is the file for a person to read.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.NAME.types use Command, Effect, State
+use Rattle.NAME.types as types
+pub from Rattle.vow.specs.Lemmas.Promises use total
+
+-- What is always true of the state. This says nothing.
+abbrev pub Valid : State → Type 0
+Valid _ = 0 ≤ 0
+
+-- The same step as `apply`, which the build compares with the code.
+abbrev pub step : State → Command → State × Effect
+step state types.Command.Send = cond state.sent (state, types.Effect.Nothing) (record { sent = true }, types.Effect.Notice)
+
+-- What the promise counts.
+abbrev pub notices : Effect → ℕ
+notices = elim [ types.Effect.Notice ↦ 1 | types.Effect.Nothing ↦ 0 ]

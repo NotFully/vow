@@ -1,0 +1,22 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use ◌++◌, ◌≡◌
+from Rattle.vow.crate.given use recover-given, run-given
+from Rattle.vow.specs use effects, replay
+
+abbrev pub run {𝓁} : (g : _) → run-given {𝓁, _} g
+run g = record {
+  loop-command = λ now.
+      (now.out ++ effects g.P-Process.step now.state now.command-iterator
+        ≡ effects g.P-Process.step now.start now.history.now)
+      × g.P-Process.valid now.state;
+}
+
+abbrev pub recover {𝓁} : (g : _) → recover-given {𝓁, _} g
+recover g = record {
+  loop-command = λ now.
+      (replay g.P-Process.step now.state now.command-iterator
+        ≡ replay g.P-Process.step now.start now.history.now)
+      × g.P-Process.valid now.state;
+}

@@ -1,0 +1,15 @@
+-- What a process does over a whole history, for any step.
+from RattleGenerated.Prelude use List, [], ◌∷◌
+pub mod Lemmas
+
+abbrev pub effects : {S C E : Type 0} → (S → C → S × E) → S → List C → List E
+effects step _ [] = []
+effects step state (command ∷ rest) = (step state command).1 ∷ effects step (step state command).0 rest
+
+-- The state that a history leads to: what a restart has to recover.
+abbrev pub replay : {S C E : Type 0} → (S → C → S × E) → S → List C → S
+replay step state [] = state
+replay step state (command ∷ rest) = replay step (step state command).0 rest
+
+abbrev pub SomeStep {ℓ} : {S C : Type 0} → (S → C → Type ℓ) → Type ℓ
+SomeStep {S} {C} P = (state : S) × (command : C) × P state command

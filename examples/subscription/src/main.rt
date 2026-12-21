@@ -1,0 +1,63 @@
+//! A subscription: a period is charged once, however often the scheduler fires.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// The scheduler says that this period has begun. It may say so again, late or out of order.
+    Due(u32),
+    Cancel,
+    Resume,
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect { Nothing, Charge(u32) }
+
+/// `next` is the first period that may still be charged. Charging one gives up those before it.
+#[derive(Clone, Copy)]
+pub struct Subscription { next: u64, active: bool }
+
+impl Process for Subscription {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Subscription, Effect) {
+        match command {
+            Command::Due(period) => {
+                if !self.active || (period as u64) < self.next {
+                    return (self, Effect::Nothing);
+                }
+                (Subscription { next: period as u64 + 1, active: true }, Effect::Charge(period))
+            }
+            Command::Cancel => (Subscription { next: self.next, active: false }, Effect::Nothing),
+            Command::Resume => (Subscription { next: self.next, active: true }, Effect::Nothing),
+        }
+    }
+}
+
+#[total]
+pub fn bill(history: &[Command]) -> Vec<Effect>
+    ensures once { (period : ℕ) → specs.total (specs.charges period) result ≤ 1 }
+    ensures stopped {
+        (before after : List types.Command) → history.now ≡ before ++ (types.Command.Cancel ∷ after)
+        → specs.NoResume after → specs.total specs.charged (drop (length before) result) ≡ 0
+    }
+{
+    vow::run(Subscription { next: 0, active: true }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    match host::serve() {
+        Ok(status) => status,
+        Err(_) => 1,
+    }
+}

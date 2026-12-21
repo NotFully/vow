@@ -1,0 +1,5 @@
+/toolchain/
+/build/
+/bin/
+/.setup.*/
+__pycache__/

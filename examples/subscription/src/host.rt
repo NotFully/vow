@@ -1,0 +1,48 @@
+//! Text in, text out. It is proved safe, and what it prints is only tested.
+
+#![dialect(Rust)]
+
+use std::io::{self, BufRead, Write};
+use crate::{bill, Command, Effect};
+
+fn command(line: &str) -> Option<Command> {
+    match line {
+        "cancel" => Some(Command::Cancel),
+        "resume" => Some(Command::Resume),
+        _ => line.strip_prefix("due ")?.parse::<u32>().ok().map(Command::Due),
+    }
+}
+
+/// Each history is `subscription`, its commands, and an empty line.
+#[unconfined]
+pub fn serve() -> io::Result<u8> {
+    let mut out = String::new();
+    let mut started = false;
+    let mut history: Vec<Command> = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.is_empty() {
+            if !started { return Ok(2); }
+            for effect in bill(&history) {
+                match effect {
+                    Effect::Nothing => out.push_str("nothing\n"),
+                    Effect::Charge(period) => out.push_str(&format!("charge {}\n", period)),
+                }
+            }
+            out.push_str("\n");
+            started = false;
+            history = Vec::new();
+        } else if !started {
+            if line != "subscription" { return Ok(2); }
+            started = true;
+        } else {
+            match command(&line) {
+                Some(it) => history.push(it),
+                None => return Ok(2),
+            }
+        }
+    }
+    if started { return Ok(2); }
+    io::stdout().write_all(out.as_bytes())?;
+    Ok(0)
+}

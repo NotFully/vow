@@ -1,0 +1,81 @@
+//! An order's money: tickets are bought once, and no more goes back than came in.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// The bank's id of a payment, and its amount in the smallest unit of money.
+    Pay(u64, u64),
+    Cancel,
+    Refund(u64),
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    /// A repeat, or a command that is refused.
+    Nothing,
+    /// Buy the tickets: this much was paid.
+    Issue(u64),
+    SendBack(u64),
+    /// This payment isn't the order's, so a person has to look at it.
+    Review(u64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Order { due: u64, payment: u64, paid: bool, cancelled: bool, refunded: u64 }
+
+impl Process for Order {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Order, Effect) {
+        match command {
+            Command::Pay(payment, amount) => {
+                if self.paid && payment == self.payment {
+                    return (self, Effect::Nothing);
+                }
+                if self.paid || self.cancelled || amount != self.due {
+                    return (self, Effect::Review(payment));
+                }
+                (Order { due: self.due, payment, paid: true, cancelled: false, refunded: 0 }, Effect::Issue(amount))
+            }
+            Command::Cancel => {
+                if self.paid {
+                    return (self, Effect::Nothing);
+                }
+                (Order { due: self.due, payment: 0, paid: false, cancelled: true, refunded: 0 }, Effect::Nothing)
+            }
+            Command::Refund(amount) => {
+                if !self.paid || amount == 0 || amount > self.due - self.refunded {
+                    return (self, Effect::Nothing);
+                }
+                let refunded = self.refunded + amount;
+                (Order { due: self.due, payment: self.payment, paid: true, cancelled: false, refunded }, Effect::SendBack(amount))
+            }
+        }
+    }
+}
+
+#[total]
+pub fn settle(due: u64, history: &[Command]) -> Vec<Effect>
+    ensures once { specs.total specs.bought result ≤ 1 }
+    ensures money { specs.total specs.sent result ≤ specs.total specs.received result }
+{
+    vow::run(Order { due, payment: 0, paid: false, cancelled: false, refunded: 0 }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    match host::serve() {
+        Ok(status) => status,
+        Err(_) => 1,
+    }
+}
