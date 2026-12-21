@@ -1,9 +1,11 @@
 -- What NAME has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
-from RattleGenerated.Prelude use List, cond, eqb, false, true, ℕ, ⊤, ◌-◌
+-- The imports are more than this file needs, so that yours finds what it needs.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.NAME.types use Command, Effect, State
 use Rattle.NAME.types as types
 pub from Rattle.vow.specs use effects
-pub from Rattle.vow.specs.Lemmas.Promises use total
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, rest, tally, total
 
 -- What is always true of the state. This says nothing.
 abbrev pub Valid : State → Type 0

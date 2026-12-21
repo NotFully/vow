@@ -7,7 +7,8 @@ use std::io::{self, BufRead, Write};
 use core::marker::Unconditional;
 
 /// Reads histories from standard input. Each is a line for `start`, a line for each command, and an empty line.
-/// Prints the effects of each, one to a line, and an empty line. The status is 0, or 2 if anything can't be read.
+/// Prints the effects of each, one to a line, and an empty line. If a line can't be read, it prints nothing but the
+/// number of that line, to standard error, and the status is 2. If the input or the output fails, it is 1.
 #[unconfined]
 pub fn serve<S, C, E>(
     start: impl Fn(&str) -> Option<S> + Unconditional,
@@ -31,10 +32,12 @@ fn answer<S, C, E>(
     let mut out = String::new();
     let mut started: Option<S> = None;
     let mut history: Vec<C> = Vec::new();
+    let mut number: u64 = 0;
     for line in io::stdin().lock().lines() {
         let line = line?;
+        number += 1;
         if line.is_empty() {
-            let Some(it) = started.take() else { return Ok(2) };
+            let Some(it) = started.take() else { return unread(number) };
             for effect in decide(it, &history) {
                 out.push_str(&show(effect));
                 out.push_str("\n");
@@ -43,15 +46,21 @@ fn answer<S, C, E>(
             history = Vec::new();
         } else if started.is_none() {
             started = start(&line);
-            if started.is_none() { return Ok(2); }
+            if started.is_none() { return unread(number); }
         } else {
             match command(&line) {
                 Some(it) => history.push(it),
-                None => return Ok(2),
+                None => return unread(number),
             }
         }
     }
-    if started.is_some() { return Ok(2); }
+    if started.is_some() { return unread(number + 1); }
     io::stdout().write_all(out.as_bytes())?;
     Ok(0)
+}
+
+#[unconfined]
+fn unread(number: u64) -> io::Result<u8> {
+    io::stderr().write_all(format!("line {} can't be read\n", number).as_bytes())?;
+    Ok(2)
 }

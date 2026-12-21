@@ -15,16 +15,19 @@ fn command(line: &str) -> Option<Command> {
     if let Some(number) = line.strip_prefix("done ") {
         return Some(Command::Done(number.parse().ok()?));
     }
-    Some(Command::Failed(line.strip_prefix("failed ")?.parse().ok()?))
+    if let Some(number) = line.strip_prefix("failed ") {
+        return Some(Command::Failed(number.parse().ok()?));
+    }
+    Some(Command::OneMore(line.strip_prefix("one_more ")?.parse().ok()?))
 }
 
 fn show(effect: Effect) -> String {
     match effect {
         Effect::Run(number) => format!("run {}", number),
-        Effect::Busy => String::from("busy"),
+        Effect::Busy(number) => format!("busy {}", number),
         Effect::Finished => String::from("finished"),
         Effect::Retry => String::from("retry"),
-        Effect::GiveUp => String::from("give_up"),
+        Effect::GiveUp(number) => format!("give_up {}", number),
         Effect::Stale => String::from("stale"),
     }
 }

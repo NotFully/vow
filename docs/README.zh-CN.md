@@ -8,11 +8,11 @@
 
 [English](../README.md) · [Русский](README.ru.md) · **简体中文** · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md)
 
-`vow` 是一个用于 [Rattle](https://github.com/anthropics/rattle) 的库。Rattle 是 Anthropic 推出的类 Rust 语言，它的编译器会检查关于代码的证明。`vow` 面向这样的流程：某件事绝不能发生两次、过于频繁、为时过晚或未经许可，例如预订、审批、任务、支付，以及 AI 智能体的操作。
+`vow` 是一个用于 [Rattle](https://github.com/anthropics/rattle) 的库。Rattle 是 Anthropic 推出的类 Rust 语言，它的编译器会检查关于代码的证明。`vow` 面向这样的流程：某件事绝不能重复发生、过于频繁或过晚发生，也不能未经许可就发生，例如预订、审批、任务、支付，以及 AI 智能体的操作。
 
-- 一个座位、一张餐桌或一把锁**同一时刻只有一个持有者**，过期的预留无法确认。
-- 危险操作**只有在获得同意后**才会执行，每次同意只执行一次。
-- 一个任务**最多**尝试五次，完成后绝不会再次启动。
+- 一个座位、一张餐桌或一个用户名**同一时刻只有一个持有者**。被告知“八点前归你”的人，在八点前都可以确认。
+- 危险操作**只有在针对该问题获得同意后**才会执行，并且只执行一次。
+- 一个任务的尝试次数**不超过你允许的次数**，而一旦工作进程说已完成，就绝不会再次启动。
 - 无论银行重复通知多少次，退回的钱都**不会多于**已支付的钱。
 
 你只需证明单独一步遵守承诺。库会证明任何命令历史都遵守它，无论是重复、迟到还是重启，也无论顺序如何。
@@ -30,7 +30,7 @@
 
 ## 工作原理
 
-一个流程由**状态**、传入的**命令**和传出的**动作**组成。一个纯函数，即**步骤**，接收状态和命令，给出下一个状态和一个动作。
+一个流程由**状态**、传入的**命令**和传出的**动作**（`Effect`）组成。一个纯函数，即**步骤**，接收状态和命令，给出下一个状态和一个动作。
 
 ```text
 命令历史        →  你编写的步骤  →  动作
@@ -59,19 +59,23 @@ Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](http
 
 | 你的场景 | 从哪里开始 |
 |---|---|
-| 座位、餐桌、某一晚的酒店房间、门诊时段、用户名、文件锁 | [`booking`](../examples/booking) |
-| 仓库里的货物、不对号的门票、连接数、许可证 | [`stock`](../examples/stock) |
-| 需要审批的部署、付款或删除，可以撤销的访问权限 | [`approval`](../examples/approval) |
+| 有编号的座位、餐桌、某一晚的酒店房间、固定时段的门诊、用户名 | [`booking`](../examples/booking) |
+| 仓库里的货物、连接数、许可证：许多同类的东西 | [`stock`](../examples/stock) |
+| 每次都需要同意的部署、付款或删除 | [`approval`](../examples/approval) |
 | 队列中的任务、待投递的 webhook、待发送的邮件，以及一切需要重试的事 | [`job`](../examples/job) |
-| AI 智能体或脚本可以花费多少、可以做什么 | [`agent`](../examples/agent) |
-| 使用次数限制：优惠码、登录验证码、邀请、免费试用 | [`coupon`](../examples/coupon) |
+| AI 智能体或脚本请求你的宿主所做之事的预算和一次性许可 | [`agent`](../examples/agent) |
+| 使用次数限制：优惠码、邀请、免费试用 | [`coupon`](../examples/coupon) |
 | 人们可以停止的定期事项：扣款、邮件订阅、提醒 | [`subscription`](../examples/subscription) |
 | 收进来又退回去的钱 | [`order`](../examples/order)、[`refund`](../examples/refund) |
+| 会被更新者取代的东西：密码重置链接、登录验证码 | [`subscription`](../examples/subscription) |
+| 会自动锁定、直到有人解锁的东西：密码错误次数过多 | [`approval`](../examples/approval) |
+
+`tools/new.sh 名称 示例` 会从其中任意一个的副本开始创建你的流程。
 
 它并不适用于一切：
 
-- **“最终一定会发生。”** 它证明邮件不会发送两次，而不是邮件一定送达。
-- **同时涉及许多事物的规则。** 状态暂时不能存放列表，因此每个座位对应一个流程，而“不超过半个大厅”这样的规则无法表达。
+- **“最终一定会发生。”** 它证明任务启动不超过五次，而不是任务终会成功。
+- **同时涉及许多事物的规则。** 状态暂时不能存放列表。相邻的四个座位就是四个预订，如果不能全部拿到，你的宿主必须把它们都放弃。
 - **计算、报表和搜索。** 它们既没有命令，也没有承诺。
 
 ## 第一个流程
@@ -216,7 +220,7 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ```text
 [FAILED] promo theorem 4.2s
-23 | limited state command ok = grind_qf
+29 | limited state command ok = grind_qf
       The hypotheses hold, and the goal fails, where it asks for
       `left (step state command).0 + discounts (step state command).1 ≤ left state + 0`,
       at `left (step state command).0` = `1`, `discounts (step state command).1` = `1`,
@@ -227,18 +231,19 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ## 承诺
 
-| 承诺 | 定理 | 你需要对一步证明什么 |
-|---|---|---|
-| 最多 *N* 次 | `at_most` | 每个动作都不超出 *N* 的剩余部分 |
-| 支出不超过收入 | `covered` | 动作只消耗命令带来的预算 |
-| 最多 *N* 次，外加命令所允许的次数 | `kept` | 同上，但起初就有剩余 |
-| 在历史的任何一段中同样成立 | `within` | 同上，并给出剩余量的上限 |
-| 某命令之后保持沉默 | `silent` | 该命令开启沉默，允许的命令都不会打破它 |
-| 某命令之前保持沉默 | `until` | 同上，但从一开始就沉默 |
-| 某个回答之后保持沉默，例如“它归你了” | `since` | 该回答开启沉默，允许的命令都不会打破它 |
-| 同上两项，但一直持续到历史结束 | `for_good`、`onward` | 同上 |
-| 后来的命令不会改变先前的回答 | `earlier` | 无需证明：它对所有流程成立 |
-| 重启不改变任何结果 | `resumes` | 无需证明：它对所有流程成立 |
+| 承诺 | 定理 | 你需要对一步证明什么 | 参见 |
+|---|---|---|---|
+| 最多 *N* 次 | `at_most` | 每个动作都不超出 *N* 的剩余部分 | [`coupon`](../examples/coupon) |
+| 支出不超过收入 | `covered` | 动作只消耗命令带来的预算 | [`order`](../examples/order) |
+| 在历史的任何一段中同样成立，且起初有 *N* | `kept`、`within` | 同上，并给出剩余量的上限 | [`refund`](../examples/refund) |
+| 同上，但只计算既被请求**又**被准许的部分 | `settled`、`spent`、`balanced` | 同上，但针对命令及其回答 | [`stock`](../examples/stock) |
+| 某命令之后保持沉默 | `silent` | 该命令开启沉默，允许的命令都不会打破它 | [`subscription`](../examples/subscription) |
+| 某命令之前保持沉默 | `until` | 同上，但从一开始就沉默 | [`refund`](../examples/refund) |
+| 某个回答之后保持沉默，例如“它归你了” | `since` | 该回答开启沉默，允许的命令都不会打破它 | [`booking`](../examples/booking) |
+| 某命令或某回答之后永远沉默 | `for_good`、`onward` | 同上 | [`agent`](../examples/agent) |
+| 某个回答之后，后来的命令会得到所承诺的回答 | `calm_since`、`remains` | 同上，以及该命令如何得到回答 | [`booking`](../examples/booking) |
+| 后来的命令不会改变先前的回答 | `earlier` | 无需证明：它对所有流程成立 |  |
+| 重启不改变任何结果 | `resumes` | 无需证明：它对所有流程成立 |  |
 
 它们位于 [`Promises.antt`](../vow/lemmas/Promises.antt)，并带有英文注释。代码部分在 [`lib.rt`](../vow/src/lib.rt)：trait `Process`、把历史变成动作的 `run`，以及把历史变成状态的 `recover`。
 
@@ -247,11 +252,11 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 | 示例 | 证明了什么 |
 |---|---|
 | [`coupon`](../examples/coupon) | 一个优惠码给出折扣的次数不超过其上限。 |
-| [`booking`](../examples/booking) | 同一时刻只有一位顾客持有它，直到告知的期限为止。过期的预留无法确认。它只会被订出一次，每次释放后可再订一次。 |
-| [`stock`](../examples/stock) | 在历史的任何一段中，发出的数量都不超过现有数量加上归还的数量。 |
-| [`approval`](../examples/approval) | 只有在获得同意后才会执行，每次同意执行一次。连点两次“同意”也只允许一次，撤销之后什么都不会执行。 |
-| [`job`](../examples/job) | 同一时刻只有一个工作进程持有它。启动次数不超过上限，完成后绝不会再次启动。 |
-| [`agent`](../examples/agent) | 它的花费绝不超过预算。每个危险操作每次都需要单独的同意。停止之后它什么也不做。 |
+| [`booking`](../examples/booking) | 同一时刻只有一位顾客持有它，直到告知的期限为止，在此之前他都可以确认。到了期限便不能再确认，除非他申请过延长。已确认的东西在所有者取消之前不会给别人。 |
+| [`stock`](../examples/stock) | 在历史的任何一段中，发出的数量都不超过现有数量加上归还的数量。被拒绝的归还不计算在内。 |
+| [`approval`](../examples/approval) | 每个问题都有编号。对它的回答只允许执行一次，而撤销会使此前提出的所有问题失效。 |
+| [`job`](../examples/job) | 启动次数以上限为准，每当有人额外允许时再多一次。一次尝试进行期间，在被告知失败之前不会启动别的尝试。一旦受命执行的工作进程说已完成，就不会再次启动。 |
+| [`agent`](../examples/agent) | 它请求并获准的花费总和不超过预算。同意只对所回答的问题有效：该操作、该费用，并且只有一次。停止之后它什么也得不到。 |
 | [`order`](../examples/order) | 票最多买一次，每笔退款最多发送一次。退款既不超过价格，也不超过银行报告的已付金额，并且在收到金额正确的付款之前，既不会买票也不会退款。在此之前的取消是最终的。 |
 | [`subscription`](../examples/subscription) | 每个周期最多扣款一次，从取消到下一次恢复之间没有扣款。 |
 | [`refund`](../examples/refund) | 每次尝试最多向银行请求一次，而新的尝试需要有人确认上一次没有转出钱。在票务供应商同意之前绝不会请求。 |
@@ -272,52 +277,25 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 在第二次调用中，宿主（也就是你的服务）在 `send_back` 之后崩溃，不知道银行是否收到了请求。核心不会再次请求银行，而是让人工去核实。
 
-**核心再好，也取决于它外面的宿主。** 要让承诺在核心之外同样成立，需要遵守四条规则：
+调用你自己的流程也一样：构建它，然后写 `Core("promo").decide("coupon 2", ["use"])`。所用的词就是它的 `src/host.rt` 中定义的词。
 
-1. **在同一个事务中、持锁保存命令并取得它的决定。** 否则两个工作进程会读到相同的历史，并且都把钱转出去。
-2. **只执行你自己那条命令的动作。** 其他动作属于保存它们的一方。
-3. **为每条传入的命令标明来源**，例如 webhook 的 id，并且只保存一次。命令曾经来过，并不表示它的动作已经执行。
-4. **为决定与执行之间的崩溃或超时做好准备。** 如果对方支持幂等键，就用同一个键再次执行，要先于任何更新的动作，并且在键过期之前。如果不支持，就绝不重复，而是让人工核实。
-
-[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了前三条。下面是一个完整的退款宿主，取自 [`example_host.py`](../python/example_host.py)，该文件展示了第四条的两种做法：
-
-```python
-def refund(journal, ticket, price, provider, bank):
-    """Refunds a ticket, or goes on with a refund that a crash cut short. Any number of workers may call it.
-
-    `provider` has to say yes again about a ticket that it has already taken back.
-    `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
-    """
-    command = "next"
-    while True:
-        effect = journal.tell(ticket, f"external {price}", command).effect
-        if effect[0] == "ask_provider":
-            command = "provider_accepted" if provider(ticket) else "provider_refused"
-        elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
-        elif effect[0] == "go_on":
-            command = "next"
-        else:
-            return effect  # done, refused, or check_by_hand with the number of the try
-```
-
-[`test_hosts.py`](../tests/test_hosts.py) 会在每个位置让这些宿主崩溃，让两个工作进程相互竞争，并让银行和商店出错。本 README 的早期版本没有加锁，结果钱被转出了两次。确认钱没有转出的人必须有把握：一个缓慢的银行请求可能仍在进行中。
+**核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_journal.py`](../python/vow_journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单和任务的完整宿主。
 
 ## 哪些没有被证明
 
-- **会有好事发生。** 承诺说的是什么绝不会发生。一个拒绝一切的程序也能遵守它们。只有 `is` 能排除这种情况，而它的可靠程度取决于规约中的步骤，所以也请阅读步骤。
+- **会有好事发生。** 几乎所有承诺说的都是什么绝不会发生。一个拒绝一切的程序也能遵守这些承诺。多数情况下只有 `is` 能排除这种情况，而它的可靠程度取决于规约中的步骤，所以也请阅读步骤。
 - **宿主。** 核心只做决定。示例宿主经过测试，但没有被证明。
 - **你没有承诺的事。** 请像 [`test_mutants.py`](../tests/test_mutants.py) 那样故意弄坏代码，看看是否有承诺能发现。
 - **核心外围的文本处理。** `host.rt` 只被证明是内存安全的。读取和输出是否正确，仅由测试检查。
 - **Rattle 本身。** 你需要信任它的前端、证明检查器和 x86 模型，而它们[存在已知漏洞](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)。在这里还需要信任预编译的编译器及其附带的标准库证明记录。
 
-这些示例有意保持简单。分期支付的订单会转交人工处理。晚于后续周期到达的周期会被放弃。迟到的恢复命令会恢复订阅，除非它的来源已经出现过。时间以宿主所说的为准，而宿主已放弃等待的工作进程，在下一个开始时可能仍在运行。
+这些示例有意保持简单。时间以宿主所说的为准。库存不知道谁拿了什么，因此每次归还都由你的宿主检查。宿主已放弃等待的工作进程，在下一个开始时可能仍在运行。分期支付的订单会转交人工处理，而晚于后续周期到达的扣款周期会被放弃。
 
 ## 常见问题
 
 **能用于生产环境吗？** 不能用它来决定真实资金的去向。你可以让它与自己的代码并行运行，比较两者，并记录差异。
 
-**这是新想法吗？** 不是。它就是状态机上的归纳不变式，人们早已在 TLA+、Dafny、Coq 和 Lean 中证明这类性质，而流程的形式接近事件溯源中的 [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider)。在 Rattle 中，[pest](https://github.com/elecnix/pest) 为自己的恢复日志证明了“只询问一次”，[rattle-ledger](https://github.com/asdat/rattle-ledger) 用 Z3 检查退款。`vow` 把这项技术打包，让你只证明一步就得到一个程序。
+**这是新想法吗？** 不是。它就是对状态机的归纳，人们早已在 TLA+、Dafny、Coq 和 Lean 中这样做，而流程的形式接近事件溯源中的 [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider)。`vow` 把它打包，让你只证明一步就得到一个程序。
 
 **为什么步骤要写两遍？** 一遍用来运行，一遍用来阅读。构建过程会证明两者一致，从而发现笔误。如果两处都有同样的错误，它就发现不了，这正是承诺的作用。
 
@@ -325,15 +303,13 @@ def refund(journal, ticket, price, provider, bank):
 
 **为什么不直接写测试？** 两者都要。即使是随机测试，也只检查一部分历史。证明覆盖所有历史，但仅限于你承诺的内容。
 
-**如何从 Python 调用我自己的流程？** 构建它，然后写 `Core("promo").decide("coupon 2", ["use"])`。所用的词就是它的 `src/host.rt` 中定义的词。
-
 **速度快吗？** 从 Python 调用一次约需一毫秒，大部分时间用于启动程序。每次调用都会重放整个历史，因此它适合有几十条命令的订单，而不适合有数百万条记录的日志。
 
 **状态里可以放列表吗？** 暂时不行，因为状态和命令必须是 `Copy`。请为每个条目运行一个流程，就像 `refund` 对每张票所做的那样。
 
 **macOS、Windows 或 ARM 呢？** 这里不支持。
 
-**证明失败了，我看不出原因。** 先看消息中的数值，它们往往就是真正的错误。如果这些数值不可能出现，说明证明缺少一个事实。请用它代替 `Valid`，就像 [`refund` 的证明](../examples/refund/proofs/Lib.antt)中的 `Costs` 那样。Rattle 自带的[编写证明的技能文档](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md)是很好的参考。
+**证明失败了，我看不出原因。** 先看消息中的数值，它们往往就是真正的错误。如果这些数值不可能出现，说明证明缺少一个关于状态的事实。请把它写进规约中的 `Valid`，就像 [`job`](../examples/job) 对 `job.tries ≤ job.limit` 所做的那样。这时 `stays` 需要用 `grind_qf` 代替 `tt`，最后的证明则用 `omega` 代替其中的 `tt`。Rattle 自带的[编写证明的技能文档](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md)是很好的参考。
 
 ## 目录结构
 
@@ -341,7 +317,7 @@ def refund(journal, ticket, price, provider, bank):
 |---|---|
 | `vow/` | 库：代码、规约、引理和证明 |
 | `examples/`、`template/` | 上述流程，以及你自己流程的起点 |
-| `python/` | 客户端、日志和宿主示例 |
+| `python/`、`docs/` | 客户端、日志和宿主示例，以及编写宿主的规则 |
 | `tests/` | 与简单模型对比的随机历史、崩溃与竞争，以及故意植入的错误 |
 | `tools/` | 安装脚本、模板工具，以及不依赖 Bazel 的构建脚本 |
 

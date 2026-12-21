@@ -10,18 +10,19 @@ fn start(line: &str) -> Option<()> {
 
 fn command(line: &str) -> Option<Command> {
     match line {
-        "approve" => Some(Command::Approve),
-        "revoke" => Some(Command::Revoke),
         "run" => Some(Command::Run),
-        _ => None,
+        "revoke" => Some(Command::Revoke),
+        _ => Some(Command::Approve(line.strip_prefix("approve ")?.parse().ok()?)),
     }
 }
 
 fn show(effect: Effect) -> String {
     match effect {
-        Effect::Approved => String::from("approved"),
+        Effect::AskPerson(number) => format!("ask_person {}", number),
+        Effect::Approved(number) => format!("approved {}", number),
+        Effect::Execute(number) => format!("execute {}", number),
+        Effect::Stale => String::from("stale"),
         Effect::Revoked => String::from("revoked"),
-        Effect::Execute => String::from("execute"),
         Effect::Refused => String::from("refused"),
     }
 }

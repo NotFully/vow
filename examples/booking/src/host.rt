@@ -4,13 +4,16 @@
 
 use crate::{book, Command, Effect};
 
-fn start(line: &str) -> Option<()> {
-    if line == "booking" { Some(()) } else { None }
+fn start(line: &str) -> Option<u64> {
+    line.strip_prefix("booking ")?.parse().ok()
 }
 
 fn command(line: &str) -> Option<Command> {
-    if let Some(who) = line.strip_prefix("release ") {
-        return Some(Command::Release(who.parse().ok()?));
+    if let Some(who) = line.strip_prefix("drop ") {
+        return Some(Command::Drop(who.parse().ok()?));
+    }
+    if let Some(who) = line.strip_prefix("cancel ") {
+        return Some(Command::Cancel(who.parse().ok()?));
     }
     if let Some(rest) = line.strip_prefix("confirm ") {
         let (who, now) = rest.split_once(' ')?;
@@ -24,15 +27,18 @@ fn command(line: &str) -> Option<Command> {
 fn show(effect: Effect) -> String {
     match effect {
         Effect::Holds(who, until) => format!("holds {} {}", who, until),
-        Effect::Busy => String::from("busy"),
+        Effect::Busy(until) => format!("busy {}", until),
+        Effect::Taken => String::from("taken"),
         Effect::Booked(who) => format!("booked {}", who),
-        Effect::Repeat => String::from("repeat"),
-        Effect::Refused => String::from("refused"),
+        Effect::Yours => String::from("yours"),
+        Effect::Expired => String::from("expired"),
+        Effect::NotYours => String::from("not_yours"),
+        Effect::BadTime => String::from("bad_time"),
         Effect::Freed => String::from("freed"),
     }
 }
 
 #[unconfined]
 pub fn serve() -> u8 {
-    vow::text::serve(start, command, |(), history| book(history), show)
+    vow::text::serve(start, command, |longest, history| book(longest, history), show)
 }

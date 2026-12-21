@@ -129,47 +129,51 @@ def random_coupon(r):
     return f"coupon {r.choice([0, 1, 3, 2**32 - 1])}", [lambda: "use"]
 
 
-def booking(_start, commands):
-    owner, end = None, None  # end is None once it is booked
+def booking(start, commands):
+    longest = int(start.split()[1])
+    owner, since, end = None, None, None  # end is None once it is booked
     for command in commands:
         name, who, *times = command.split()
         who, times = int(who), [int(t) for t in times]
         if name == "hold":
             now, until = times
-            free = owner is None or end is not None and end <= now
             if until <= now:
-                yield ("refused",)
-            elif owner == who and end is None:
-                yield ("repeat",)
-            elif owner == who or free:
-                end = max(until, end) if owner == who else until
-                owner = who
+                yield ("bad_time",)
+            elif owner is not None and end is None:
+                yield ("yours",) if owner == who else ("taken",)
+            elif owner is None or end <= now:
+                owner, since, end = who, now, min(until, now + longest)
                 yield ("holds", who, end)
+            elif owner != who:
+                yield ("busy", end)
             else:
-                yield ("busy",)
-        elif owner != who:
-            yield ("refused",)
-        elif name == "release":
-            owner = end = None
+                end = max(end, min(until, since + longest) if since < until else until)
+                yield ("holds", who, end)
+        elif owner != who or name == "drop" and end is None or name == "cancel" and end is not None:
+            yield ("not_yours",)
+        elif name != "confirm":
+            owner = None
             yield ("freed",)
         elif end is None:
-            yield ("repeat",)
-        elif times[0] < end:
+            yield ("yours",)
+        elif end <= times[0]:
+            yield ("expired",)
+        else:
             end = None
             yield ("booked", who)
-        else:
-            yield ("refused",)
 
 
 def random_booking(r):
     who = lambda: r.choice(people)  # noqa: E731
     people, base = alike(r, 2**64)[:3], r.choice([0, r.randrange(2**63), BIG - 20])
     time = lambda: min(base + r.randint(0, 20), BIG)  # noqa: E731
-    return "booking", [
+    return f"booking {r.choice([0, 5, 30, BIG])}", [
         lambda: f"hold {who()} {time()} {time()}",
         lambda: f"hold {who()} {base} {time()}",
+        lambda: f"hold {who()} {base} {BIG}",
         lambda: f"confirm {who()} {time()}",
-        lambda: f"release {who()}",
+        lambda: f"confirm {who()} {base}",
+        lambda: f"{r.choice(['drop', 'cancel'])} {who()}",
     ]
 
 
@@ -198,43 +202,62 @@ def random_stock(r):
 
 
 def approval(_start, commands):
-    approved = False
+    number, stage = 1, "idle"
     for command in commands:
-        if command == "run":
-            yield ("execute",) if approved else ("refused",)
-            approved = False
+        name, *question = command.split()
+        if name == "run":
+            if stage == "approved":
+                yield ("execute", number)
+                number, stage = number + 1, "idle"
+            else:
+                stage = "asked"
+                yield ("ask_person", number)
+        elif name == "revoke":
+            number, stage = number + 1, "idle"
+            yield ("revoked",)
+        elif stage == "idle" or int(question[0]) != number:
+            yield ("stale",)
         else:
-            approved = command == "approve"
-            yield ("approved",) if approved else ("revoked",)
+            stage = "approved"
+            yield ("approved", number)
 
 
 def random_approval(r):
-    return "approval", [lambda: "run", lambda: "approve", lambda: "revoke"]
+    return "approval", [lambda: "run", lambda: "run", lambda: "revoke"] + [lambda: f"approve {r.choice([0, 1, 1, 2, 2, 3, 4, 257, 2**32 + 1])}"] * 3
 
 
 def job(start, commands):
     limit = int(start.split()[1])
-    tries, running, end = 0, False, None
+    tries, stage = 0, "waiting"
     for command in commands:
-        if command == "next":
-            if not end and not running and tries == limit:
-                end = "give_up"
-            if end or running:
-                yield (end or "busy",)
-            else:
-                tries, running = tries + 1, True
+        name, *number = command.split()
+        number = int(number[0]) if number else None
+        if name == "next":
+            if stage == "waiting" and tries >= limit:
+                stage = "failed"
+            if stage == "waiting":
+                tries, stage = tries + 1, "running"
                 yield ("run", tries)
-        elif not running or int(command.split()[1]) != tries:
-            yield ("stale",)
+            else:
+                yield {"running": ("busy", tries), "finished": ("finished",), "failed": ("give_up", tries)}[stage]
+        elif name == "done" and 1 <= number <= tries:
+            stage = "finished"
+            yield ("finished",)
+        elif name == "failed" and stage == "running" and number == tries:
+            stage = "failed" if tries >= limit else "waiting"
+            yield ("give_up", tries) if stage == "failed" else ("retry",)
+        elif name == "one_more" and stage == "failed" and number == tries:
+            limit, stage = tries + 1, "waiting"
+            yield ("retry",)
         else:
-            running = False
-            end = "finished" if command.startswith("done") else "give_up" if tries == limit else None
-            yield (end or "retry",)
+            yield ("stale",)
 
 
 def random_job(r):
-    number = lambda: r.choice([1, 1, 2, 2, 3, 257, 2**32 + 1])  # noqa: E731
-    return f"job {r.choice([0, 1, 3, BIG])}", [
+    number = lambda: r.choice([0, 1, 1, 1, 2, 2, 3, 257, 2**32 + 1])  # noqa: E731
+    return f"job {r.choice([0, 1, 2, BIG])}", [
+        lambda: "next",
+        lambda: f"one_more {number()}",
         lambda: "next",
         lambda: "next",
         lambda: f"failed {number()}",
@@ -244,32 +267,39 @@ def random_job(r):
 
 
 def agent(start, commands):
-    left, stopped, allowed = int(start.split()[1]), False, None
+    left, stopped, number, about, confirmed = int(start.split()[1]), False, 0, None, False
     for command in commands:
         name, *numbers = command.split()
+        numbers = [int(n) for n in numbers]
         stopped = stopped or name == "stop"
         if stopped:
             yield ("stopped",)
         elif name == "confirm":
-            allowed = int(numbers[0])
-            yield ("confirmed", allowed)
-        elif name == "act":
-            wanted = int(numbers[0])
-            yield ("perform" if wanted == allowed else "ask_person", wanted)
-            allowed = None if wanted == allowed else allowed
-        elif int(numbers[0]) > left:
+            confirmed = confirmed or about is not None and numbers[0] == number
+            yield ("confirmed", number) if about is not None and numbers[0] == number else ("stale",)
+        elif numbers[-1] > left:
             yield ("over_budget",)
+        elif name == "spend":
+            left -= numbers[0]
+            yield ("allow",)
+        elif confirmed and numbers == about:
+            left -= numbers[1]
+            yield ("perform", number, *about)
+            about, confirmed = None, False
         else:
-            left -= int(numbers[0])
-            yield ("allow", int(numbers[0]))
+            if numbers != about:
+                number, about, confirmed = number + 1, numbers, False
+            yield ("ask_person", number, *about)
 
 
 def random_agent(r):
     budget, actions = r.choice([0, 100, BIG]), [0, *alike(r, 2**64)[:2]]
     commands = [
         lambda: f"spend {r.choice([0, 1, budget // 2, budget // 3, BIG])}",
-        lambda: f"act {r.choice(actions)}",
-        lambda: f"confirm {r.choice(actions)}",
+        lambda: f"act {r.choice(actions)} {r.choice([0, 0, budget // 3, BIG])}",
+        lambda: f"act {actions[1]} 0",
+        lambda: f"confirm {r.choice([0, 1, 1, 2, 2, 3, 257, 2**32 + 1])}",
+        lambda: f"confirm {r.choice([1, 2])}",
     ]
     return f"agent {budget}", commands * 4 + [lambda: "stop"]
 
@@ -283,11 +313,14 @@ MALFORMED = {
     ],
     "subscription": [("subscription 1", []), ("subscription", ["due"]), ("subscription", [f"due {2**32}"]), ("subscription", ["subscription"])],
     "coupon": [("coupon", []), (f"coupon {2**32}", []), ("coupon 1", ["use 1"])],
-    "booking": [("booking 1", []), ("booking", ["hold 1 2"]), ("booking", ["hold 1 2 3 4"]), ("booking", ["confirm 1"]), ("booking", ["release"])],
+    "booking": [
+        ("booking", []), ("booking 5", ["hold 1 2"]), ("booking 5", ["hold 1 2 3 4"]), ("booking 5", ["confirm 1"]),
+        ("booking 5", ["drop"]), ("booking 5", ["cancel 1 2"]), ("booking 5", ["release 1"]),
+    ],
     "stock": [("stock", []), ("stock 1", ["take"]), ("stock 1", ["return -1"]), ("stock 1", ["take 1 1"])],
-    "approval": [("approval 1", []), ("approval", ["approve 1"]), ("approval", ["Run"])],
-    "job": [("job", []), ("job 1", ["next 1"]), ("job 1", ["done"]), ("job 1", ["failed 1 1"])],
-    "agent": [("agent", []), ("agent 1", ["spend"]), ("agent 1", ["act x"]), ("agent 1", ["stop now"])],
+    "approval": [("approval 1", []), ("approval", ["approve"]), ("approval", ["Run"])],
+    "job": [("job", []), ("job 1", ["next 1"]), ("job 1", ["done"]), ("job 1", ["failed 1 1"]), ("job 1", ["one_more"])],
+    "agent": [("agent", []), ("agent 1", ["spend"]), ("agent 1", ["act 1"]), ("agent 1", ["act 1 1 1"]), ("agent 1", ["stop now"])],
     "refund": [("own", []), ("external x", []), ("own 5", ["next 1"]), ("own 5", ["Next"]), ("own 5", ["own 1"]), ("own 5", ["not_sent"]), ("own 5", ["not_sent 1 1"])],
 }
 
@@ -297,11 +330,11 @@ EFFECTS = {
     "order": ["issue", "send_back", "review", "cancelled", "repeat", "refused"],
     "subscription": ["charge", "past", "inactive", "cancelled", "resumed"],
     "coupon": ["discount", "used_up"],
-    "booking": ["holds", "busy", "booked", "repeat", "refused", "freed"],
+    "booking": ["holds", "busy", "taken", "booked", "yours", "expired", "not_yours", "bad_time", "freed"],
     "stock": ["given", "not_enough", "returned", "refused"],
-    "approval": ["approved", "revoked", "execute", "refused"],
+    "approval": ["ask_person", "approved", "execute", "stale", "revoked"],
     "job": ["run", "busy", "finished", "retry", "give_up", "stale"],
-    "agent": ["allow", "perform", "ask_person", "confirmed", "over_budget", "stopped"],
+    "agent": ["allow", "perform", "ask_person", "confirmed", "stale", "over_budget", "stopped"],
     "refund": ["ask_provider", "send_back", "check_by_hand", "go_on", "refused", "done"],
 }
 

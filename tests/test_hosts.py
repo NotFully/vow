@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Kills the example hosts at every point, races them and lets the other side fail, and counts the money."""
 import collections
+import os
 import pathlib
 import random
+import signal
+import sqlite3
 import sys
 import tempfile
 import threading
@@ -10,7 +13,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
-from example_host import catch_up, order, refund  # noqa: E402
+from example_host import catch_up, order, refund, work  # noqa: E402
 from vow_client import Core  # noqa: E402
 from vow_journal import Journal, Unfinished  # noqa: E402
 
@@ -41,6 +44,12 @@ class Fragile(Journal):
         decision = super().tell(*words)
         self.fuse()
         return decision
+
+    def begin(self, decision):
+        self.fuse()
+        yes = super().begin(decision)
+        self.fuse()
+        return yes
 
     def finish(self, *words):
         self.fuse()
@@ -217,9 +226,181 @@ def older_first(folder):
             pass
 
 
+def fork(action):
+    """Runs this in a process of its own, which can really be killed."""
+    child = os.fork()
+    if child == 0:
+        try:
+            action()
+        finally:
+            os._exit(0)
+    return child
+
+
+def said(path):
+    return path.read_text().split() if path.exists() else []
+
+
+def kill_workers(folder, rounds):
+    """Workers are killed at random moments, inside the journal too. Each job ends, and never starts too often."""
+    path, ends = folder / "killed.db", collections.Counter()
+    Journal(path, Core("job"), False)
+    for i in range(rounds):
+        r, starts, tries = random.Random(i), folder / f"starts{i}", 0
+        deadly = r.random() < 0.3  # this job kills every worker
+
+        def do(number):
+            with open(starts, "a") as file:
+                file.write(f"{number}\n")
+            time.sleep(r.random() / 300)
+            if deadly:
+                os.kill(os.getpid(), signal.SIGKILL)
+
+        while True:
+            tries += 1
+            assert tries < 200, "the job is stuck"
+            child = fork(lambda: work(Journal(path, Core("job"), False), f"J{i}", 3, do, lease=0.02))
+            if r.random() < 0.6:
+                time.sleep(r.random() / 60)
+                os.kill(child, signal.SIGKILL)
+            os.waitpid(child, 0)
+            state = Journal(path, Core("job"), False).peek(f"J{i}", "job 3", "next")
+            if state[0] in ("finished", "give_up"):
+                break
+        begun = said(starts)
+        assert len(begun) == len(set(begun)) <= 3, begun  # no try starts twice, and none after the third
+        os.waitpid(fork(lambda: work(Journal(path, Core("job"), False), f"J{i}", 3, do, lease=0.02)), 0)
+        assert said(starts) == begun, "it started again after its end"
+        assert not deadly or state[0] == "give_up"
+        ends[state[0]] += 1
+    return ends
+
+
+def race_workers(folder, rounds):
+    """Four healthy processes want the same job, and one gets it."""
+    path = folder / "raced.db"
+    Journal(path, Core("job"), False)
+    for i in range(rounds):
+        starts = folder / f"raced{i}"
+
+        def do(number):
+            with open(starts, "a") as file:
+                file.write(f"{number}\n")
+            time.sleep(0.01)
+
+        children = [fork(lambda: work(Journal(path, Core("job"), False), f"J{i}", 3, do, lease=60)) for _ in range(4)]
+        [os.waitpid(child, 0) for child in children]
+        assert said(starts) == ["1"], said(starts)
+
+
+def late_worker(folder):
+    """A slow worker is taken for dead, and another starts. The slow one's success still ends the job."""
+    now, tries = [0.0], []
+    journal = Journal(folder / "late.db", Core("job"), False, clock=lambda: now[0])
+
+    def do(number):
+        tries.append(number)
+        if number == 1:
+            now[0] += 100
+            work(journal, "J", 5, fail, lease=60)
+
+    def fail(number):
+        tries.append(number)
+        raise OSError
+
+    assert work(journal, "J", 5, do, lease=60) == ("finished",)
+    assert work(journal, "J", 9, do, lease=60) == ("finished",) and tries == [1, 2]  # and the new limit does no harm
+
+
+def interrupted(folder):
+    """A signal while waiting for the lock doesn't leave the file locked."""
+
+    class Timeout(Exception):
+        pass
+
+    def ring(*_):
+        raise Timeout
+
+    path = folder / "interrupted.db"
+    waiting, other = Journal(path, Core("approval"), False), Journal(path, Core("approval"), False)
+    signal.signal(signal.SIGALRM, ring)
+    for i in range(30):
+        holder = fork(lambda: (sqlite3.connect(path, isolation_level=None).execute("BEGIN IMMEDIATE"), time.sleep(0.02)))
+        time.sleep(0.005)
+        signal.setitimer(signal.ITIMER_REAL, 0.001 + i / 1000)
+        try:
+            waiting.tell("A", "approval", "run")
+        except Timeout:
+            pass
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+        os.waitpid(holder, 0)
+        assert not waiting.db.in_transaction
+        other.tell("A", "approval", "run")
+
+
+def revoked(folder):
+    """A revocation calls off what was decided and not begun, and says what may have happened."""
+    journal = Journal(folder / "revoked.db", Core("approval"), True)
+
+    def tell(command, **how):
+        decision = journal.tell("deploy", "approval", command, **how)
+        if decision.effect[0] != "execute":
+            journal.finish(decision)
+        return decision
+
+    def allow():
+        tell(f"approve {tell('run').effect[1]}")
+        return tell("run")
+
+    execute = allow()
+    assert execute.effect == ("execute", 1)
+    assert tell("revoke", overtakes=True).effect == ("revoked",)
+    assert not journal.begin(execute) and not journal.undone()
+    execute = allow()
+    assert journal.begin(execute)
+    tell("revoke", overtakes=True)
+    assert not journal.undone() and [d.key for d in journal.with_outcome("overtaken")] == [execute.key]
+
+
+def shared_file(folder):
+    """Two cores in one file don't touch each other's effects. A core that decides otherwise is noticed."""
+    path = folder / "shared.db"
+    orders, stock = Journal(path, Core("order"), True), Journal(path, Core("stock"), True)
+    given = stock.tell("same name", "stock 1", "take 1", "request 1")
+    order(orders, "same name", 5000, "pay 7 5000", "request 1", lambda *_: True)
+    assert catch_up(orders, None) == set() and [d.key for d in stock.undone()] == [given.key]
+    stock.finish(given)
+    again = stock.tell("same name", "stock 1", "take 1", "request 1")
+    assert again.effect == ("given", 1) and again.key == given.key and not again.new
+
+    class Other(Core):
+        def decide_many(self, histories, timeout=30):
+            return [[("given", 2) for _ in commands] for _, commands in histories]
+
+    try:
+        Journal(path, Other("stock"), True).tell("same name", None, "take 1")
+        raise AssertionError
+    except ValueError:
+        pass
+
+
 def main():
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
+        # First, since forking and threads don't mix.
+        ends = kill_workers(folder, 60)
+        print(f"[ok] job host: workers killed at random, {ends['finished']} jobs done and {ends['give_up']} given up, none started too often")
+        race_workers(folder, 40)
+        print("[ok] job host: 40 races of four processes, and one worked in each")
+        late_worker(folder)
+        print("[ok] job host: a late success ends the job")
+        interrupted(folder)
+        print("[ok] journal: a signal while it waits leaves nothing locked")
+        revoked(folder)
+        print("[ok] journal: a revocation calls off what hasn't begun")
+        shared_file(folder)
+        print("[ok] journal: two cores in one file, and another version of a core")
         print(f"[ok] refund host: killed at each of {crash_refunds(folder)} points, and the bank is never asked twice")
         print(f"[ok] order host: killed at each of {crash_orders(folder)} points, and no effect is lost or doubled")
         race(folder, 300)

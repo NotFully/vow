@@ -202,78 +202,126 @@ MUTANTS = {
     "booking/both: a hold that is over is confirmed": [
         (
             CODE,
-            "if holder != who || end <= now {",
-            "if holder != who {",
+            "                    if end <= now {\n                        return (self, Effect::Expired);\n                    }\n",
+            "",
         ),
         (
             SPEC,
-            "cond (not (eqb holder who) || leb end now)",
-            "cond (not (eqb holder who))",
+            "(cond (leb end now) (types.Stage.Held holder since end, types.Effect.Expired)\n        (types.Stage.Taken who, types.Effect.Booked who))",
+            "(types.Stage.Taken who, types.Effect.Booked who)",
         ),
     ],
     "booking/both: a running hold goes to somebody else": [
         (
             CODE,
-            "if now < end {",
+            "                        if holder != who {\n                            return (self, Effect::Busy(end));\n                        }",
+            "                        if holder != who {\n                            return start;\n                        }",
+        ),
+        (
+            SPEC,
+            "(types.Stage.Held holder since end, types.Effect.Busy end)",
+            "(types.Stage.Held who now fresh, types.Effect.Holds who fresh)",
+        ),
+    ],
+    "booking/both: every confirmation is refused": [
+        (
+            CODE,
+            "(Booking { longest, stage: Stage::Taken(who) }, Effect::Booked(who))",
+            "(self, Effect::NotYours)",
+        ),
+        (
+            SPEC,
+            "(types.Stage.Taken who, types.Effect.Booked who)",
+            "(types.Stage.Held holder since end, types.Effect.NotYours)",
+        ),
+    ],
+    "booking/both: the customer is told a later end": [
+        (
+            CODE,
+            "let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, fresh));",
+            "let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, until));",
+        ),
+        (
+            SPEC,
+            "(types.Stage.Held who now end, types.Effect.Holds who end)",
+            "(types.Stage.Held who now end, types.Effect.Holds who until)",
+        ),
+        (
+            SPEC,
+            "(types.Stage.Held who now fresh, types.Effect.Holds who fresh)",
+            "(types.Stage.Held who now fresh, types.Effect.Holds who until)",
+        ),
+    ],
+    "booking/both: a longer hold is cut short": [
+        (
+            CODE,
+            "let later = if end < wanted { wanted } else { end };",
+            "let later = wanted;",
+        ),
+        (
+            SPEC,
+            "let later = cond (ltb end wanted) wanted end in",
+            "let later = wanted in",
+        ),
+    ],
+    "booking/both: anybody can cancel": [
+        (
+            CODE,
+            "                    if owner != who {\n                        return (self, Effect::NotYours);\n                    }\n                    (Booking { longest, stage: Stage::Free }",
+            "                    (Booking { longest, stage: Stage::Free }",
+        ),
+        (
+            SPEC,
+            "cond (not (eqb owner who)) (types.Stage.Taken owner, types.Effect.NotYours) (types.Stage.Free, types.Effect.Freed)",
+            "(types.Stage.Free, types.Effect.Freed)",
+        ),
+    ],
+    "stock/both: a refused return refills the shelf": [
+        (
+            CODE,
+            "                if number == 0 || capacity - left < number {\n                    return (self, Effect::Refused);",
+            "                if number == 0 || capacity - left < number {\n                    return (Stock { capacity, left: capacity }, Effect::Refused);",
+        ),
+        (
+            SPEC,
+            "cond (eqb number 0 || ltb (stock.capacity - stock.left) number) (stock, types.Effect.Refused)",
+            "cond (eqb number 0 || ltb (stock.capacity - stock.left) number) (record stock { left = stock.capacity }, types.Effect.Refused)",
+        ),
+    ],
+    "approval/both: one yes allows it twice": [
+        (
+            CODE,
+            "(Approval { number: number + 1, stage: Stage::Idle }, Effect::Execute(number))",
+            "(self, Effect::Execute(number))",
+        ),
+        (
+            SPEC,
+            "(number + 1, types.Stage.Idle, types.Effect.Execute number)",
+            "(number, types.Stage.Approved, types.Effect.Execute number)",
+        ),
+    ],
+    "approval/both: a yes to any question counts": [
+        (
+            CODE,
+            "if asked != number {",
             "if false {",
         ),
         (
             SPEC,
-            "cond (ltb now end) (types.Stage.Held holder end, types.Effect.Busy)\n          (types.Stage.Held who until, types.Effect.Holds who until)",
-            "types.Stage.Held who until, types.Effect.Holds who until",
+            "cond (eqb asked number) (number, types.Stage.Approved, types.Effect.Approved number)\n      (number, stage, types.Effect.Stale)",
+            "(number, types.Stage.Approved, types.Effect.Approved number)",
         ),
     ],
-    "booking/both: anybody can release it": [
+    "approval/both: a revoked question can be answered": [
         (
             CODE,
-            "                if holder != who {\n                    return (self, Effect::Refused);\n                }\n                (Booking { stage: Stage::Free }",
-            "                (Booking { stage: Stage::Free }",
+            "(Approval { number: number + 1, stage: Stage::Idle }, Effect::Revoked)",
+            "(Approval { number, stage: Stage::Idle }, Effect::Revoked)",
         ),
         (
             SPEC,
-            "cond (not (eqb holder who)) (types.Stage.Held holder end, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)",
-            "(types.Stage.Free, types.Effect.Freed)",
-        ),
-        (
-            SPEC,
-            "cond (not (eqb owner who)) (types.Stage.Taken owner, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)",
-            "(types.Stage.Free, types.Effect.Freed)",
-        ),
-    ],
-    "stock/both: more comes back than went out": [
-        (
-            CODE,
-            "number == 0 || capacity - left < number",
-            "number == 0 || capacity < number",
-        ),
-        (
-            SPEC,
-            "ltb (stock.capacity - stock.left) number",
-            "ltb stock.capacity number",
-        ),
-    ],
-    "approval/both: one yes allows it for ever": [
-        (
-            CODE,
-            "(Approval { approved: false }, Effect::Execute)",
-            "(Approval { approved: true }, Effect::Execute)",
-        ),
-        (
-            SPEC,
-            "(record { approved = false }, types.Effect.Execute)",
-            "(record { approved = true }, types.Effect.Execute)",
-        ),
-    ],
-    "approval/both: a revocation is ignored": [
-        (
-            CODE,
-            "(Approval { approved: false }, Effect::Revoked)",
-            "(self, Effect::Revoked)",
-        ),
-        (
-            SPEC,
-            "step _ types.Command.Revoke = (record { approved = false }",
-            "step it types.Command.Revoke = (it",
+            "(cond (eqb number (2 ^ 64 - 1)) number (number + 1), types.Stage.Idle, types.Effect.Revoked)",
+            "(number, types.Stage.Idle, types.Effect.Revoked)",
         ),
     ],
     "job/both: a late failure frees a running job": [
@@ -284,8 +332,8 @@ MUTANTS = {
         ),
         (
             SPEC,
-            "cond (not (eqb number tries)) (tries, types.Stage.Running, types.Effect.Stale)\n      (cond (leb limit tries)",
-            "(cond (leb limit tries)",
+            "cond (not (eqb number job.tries)) (job, types.Effect.Stale)\n      (cond (leb job.limit job.tries)",
+            "(cond (leb job.limit job.tries)",
         ),
     ],
     "job/both: a finished job starts again": [
@@ -296,32 +344,109 @@ MUTANTS = {
         ),
         (
             SPEC,
-            "types.Stage.Finished types.Command.Next = (tries, types.Stage.Finished, types.Effect.Finished)",
-            "types.Stage.Finished types.Command.Next = (tries, types.Stage.Finished, types.Effect.Run tries)",
+            "next job types.Stage.Finished = (job, types.Effect.Finished)",
+            "next job types.Stage.Finished = (job, types.Effect.Run job.tries)",
         ),
     ],
-    "agent/both: one yes allows it for ever": [
+    "job/both: a late success is thrown away": [
         (
             CODE,
-            "confirmed: false, action }, Effect::Perform",
-            "confirmed, action }, Effect::Perform",
+            "if number == 0 || tries < number {",
+            "if number != tries {",
         ),
         (
             SPEC,
-            "(record it { confirmed = false }, types.Effect.Perform wanted)",
-            "(it, types.Effect.Perform wanted)",
+            "cond (eqb number 0 || ltb job.tries number)",
+            "cond (not (eqb number job.tries))",
+        ),
+    ],
+    "job/both: a success counts as a failure": [
+        (
+            CODE,
+            "(Job { limit, tries, stage: Stage::Finished }, Effect::Finished)",
+            "(Job { limit, tries, stage: Stage::Waiting }, Effect::Retry)",
+        ),
+        (
+            SPEC,
+            "(record job { stage = types.Stage.Finished }, types.Effect.Finished)",
+            "(record job { stage = types.Stage.Waiting }, types.Effect.Retry)",
+        ),
+    ],
+    "job/both: one more try is many": [
+        (
+            CODE,
+            "(Job { limit: tries + 1, tries",
+            "(Job { limit: u64::MAX, tries",
+        ),
+        (
+            SPEC,
+            "record job { limit = job.tries + 1;",
+            "record job { limit = 2 ^ 64 - 1;",
+        ),
+    ],
+    "agent/both: spending is free": [
+        (
+            CODE,
+            "(Guard { left: left - price, stopped, number, stage, action, cost }, Effect::Allow)",
+            "(self, Effect::Allow)",
+        ),
+        (
+            SPEC,
+            "(record it { left = it.left - price }, types.Effect.Allow)",
+            "(it, types.Effect.Allow)",
+        ),
+    ],
+    "agent/both: a dangerous action is free": [
+        (
+            CODE,
+            "let after = Guard { left: left - price, stopped",
+            "let after = Guard { left, stopped",
+        ),
+        (
+            SPEC,
+            "record it { left = it.left - it.cost; stage",
+            "record it { stage",
+        ),
+    ],
+    "agent/both: one yes allows it twice": [
+        (
+            CODE,
+            "number, stage: Stage::Idle, action, cost };",
+            "number, stage, action, cost };",
+        ),
+        (
+            SPEC,
+            "; stage = types.Stage.Idle },\n      types.Effect.Perform",
+            " },\n      types.Effect.Perform",
         ),
     ],
     "agent/both: a yes counts for another action": [
         (
             CODE,
-            "if !confirmed || wanted != action {",
-            "if !confirmed {",
+            "if wanted == action && price == cost {",
+            "if price == cost {",
+        ),
+        (
+            CODE,
+            "Effect::Perform(number, action, cost)",
+            "Effect::Perform(number, wanted, cost)",
         ),
         (
             SPEC,
-            "cond (not it.confirmed || not (eqb wanted it.action))",
-            "cond (not it.confirmed)",
+            "cond (eqb wanted it.action && eqb price it.cost) (again it it.stage)",
+            "cond (eqb price it.cost) (again (record it { action = wanted }) it.stage)",
+        ),
+    ],
+    "agent/both: a yes to any question counts": [
+        (
+            CODE,
+            "if question != number {",
+            "if false {",
+        ),
+        (
+            SPEC,
+            "cond (eqb question it.number) (record it { stage = types.Stage.Confirmed }, types.Effect.Confirmed it.number)\n      (it, types.Effect.Stale)",
+            "(record it { stage = types.Stage.Confirmed }, types.Effect.Confirmed it.number)",
         ),
     ],
     "agent/both: a stop is ignored": [

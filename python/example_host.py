@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Two hosts, for the refund core and the order core, with a fake bank and a fake ticket shop.
+"""Three hosts, for the refund, order and job cores, with a fake bank, a fake ticket shop and some work.
 
-They show the two ways to survive a crash between deciding on an effect and performing it:
+They show the three ways to survive a crash between deciding on an effect and performing it:
 - The other side doesn't know a repeated call: never repeat it, and let a person look, as `refund` does.
 - It takes an idempotency key: perform the effect again under its key, before anything newer, as `order` does.
+- It is work that may be done again: count the try as failed, and let the core decide on another, as `work` does.
 """
 import pathlib
 import tempfile
@@ -44,10 +45,12 @@ def order(journal, name, due, command, source, shop):
             decision = journal.tell(name, f"order {due}", command, source)
         except Unfinished:
             continue  # another worker was faster, and hasn't finished
-        return "seen before" if decision is None else perform(journal, decision, shop)
+        return perform(journal, decision, shop) if decision.new else "seen before"
 
 
 def perform(journal, decision, shop):
+    if not journal.begin(decision):
+        return "called off"
     asks_shop = decision.effect[0] in ("issue", "send_back", "review")
     if asks_shop and not shop(decision.process, decision.effect, decision.key):
         journal.finish(decision, "declined")  # see Journal.with_outcome: a person has to look
@@ -66,6 +69,30 @@ def catch_up(journal, shop):
             except Exception:
                 failed.add(decision.process)
     return failed
+
+
+def work(journal, name, limit, do, lease):
+    """Does a job, if it is free. Any number of workers may call it, as often as they like.
+
+    `do(number)` does the work, and raises an exception if it can't. A worker that takes longer than `lease` seconds is
+    taken for dead, and then somebody else may start while it is still at it. So give a lease that is long enough.
+    """
+    start = journal.started(name) or f"job {limit}"  # a new limit is only for new jobs
+    while True:
+        effect = journal.peek(name, start, "next")
+        if effect[0] == "busy" and journal.age(name, ("run", effect[1])) > lease:
+            journal.tell(name, None, f"failed {effect[1]}")
+            continue
+        if effect[0] != "run":
+            return effect  # busy, finished or give_up, and nothing was stored
+        effect = journal.tell(name, start, "next").effect
+        if effect[0] != "run":
+            continue  # another worker was faster
+        try:
+            do(effect[1])
+        except Exception:
+            return journal.tell(name, None, f"failed {effect[1]}").effect
+        return journal.tell(name, None, f"done {effect[1]}").effect
 
 
 def main():
@@ -103,6 +130,24 @@ def main():
     catch_up(orders, shop)
     print("bought:", *sorted(bought.values()))
     assert sorted(bought.values()) == ["B1", "B2"]
+
+    now, tries = [0.0], []
+    jobs = Journal(pathlib.Path(folder.name) / "jobs.db", Core("job"), redo=False, clock=lambda: now[0])
+
+    def convert(number):
+        tries.append(number)
+        if number == 1:
+            raise KeyboardInterrupt  # the worker is killed
+
+    try:
+        work(jobs, "C1", 3, convert, lease=60)
+    except KeyboardInterrupt:
+        print("C1: the worker was killed")
+    print("C1, right after:", *work(jobs, "C1", 3, convert, lease=60))
+    now[0] = 61.0
+    print("C1, a minute later:", *work(jobs, "C1", 3, convert, lease=60))
+    print("C1 again:", *work(jobs, "C1", 3, convert, lease=60))
+    assert tries == [1, 2]
 
 
 if __name__ == "__main__":

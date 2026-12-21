@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use cond, eqb, ltb, ℕ, ◌+◌, ◌-◌, ◌||◌
 from Rattle.stock.types use Command, Effect, Stock
 use Rattle.stock.types as types
 pub from Rattle.vow.specs use effects
-pub from Rattle.vow.specs.Lemmas.Promises use part, total
+pub from Rattle.vow.specs.Lemmas.Promises use part, tally
 
 abbrev pub Valid : Stock → Type 0
 Valid stock = stock.left ≤ stock.capacity
@@ -20,11 +20,11 @@ step stock (types.Command.Return number) =
     cond (eqb number 0 || ltb (stock.capacity - stock.left) number) (stock, types.Effect.Refused)
       (record stock { left = stock.left + number }, types.Effect.Returned number)
 
--- What the promise counts, in the answers and in the commands.
-abbrev pub given : Effect → ℕ
-given (types.Effect.Given number) = number
-given _ = 0
+-- What the promise counts: what was asked for and answered so. Whatever is given counts, asked for or not.
+abbrev pub takes : Command → Effect → ℕ
+takes _ (types.Effect.Given number) = number
+takes _ _ = 0
 
-abbrev pub returns : Command → ℕ
-returns (types.Command.Return number) = number
-returns _ = 0
+abbrev pub returns : Command → Effect → ℕ
+returns (types.Command.Return number) (types.Effect.Returned _) = number
+returns _ _ = 0

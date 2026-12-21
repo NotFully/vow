@@ -1,52 +1,82 @@
 -- What the guard of an agent has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
-from RattleGenerated.Prelude use List, cond, eqb, false, ltb, not, true, ℕ, ⊤, ◌-◌, ◌||◌, ◌≢◌
-from Rattle.agent.types use Command, Effect, Guard
+from RattleGenerated.Prelude use List, cond, eqb, false, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌^◌, ◌≢◌
+from Rattle.agent.types use Command, Effect, Guard, Stage
 use Rattle.agent.types as types
 pub from Rattle.vow.specs use effects
-pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, tally, total
 
 abbrev pub Valid : Guard → Type 0
 Valid _ = ⊤
 
 abbrev pub start : ℕ → Guard
-start budget = record { left = budget; stopped = false; confirmed = false; action = 0 }
+start budget = record {
+  left = budget; stopped = false; number = 0; stage = types.Stage.Idle; action = 0; cost = 0
+}
+
+-- A new question, unless the numbers have run out.
+abbrev pub ask : Guard → (wanted price : ℕ) → Guard × Effect
+ask it wanted price =
+    cond (eqb it.number (2 ^ 64 - 1)) (it, types.Effect.Refused)
+      (record it { number = it.number + 1; stage = types.Stage.Asked; action = wanted; cost = price },
+        types.Effect.AskPerson (it.number + 1) wanted price)
+
+-- What to do about the action that the last question was about.
+abbrev pub again : Guard → Stage → Guard × Effect
+again it types.Stage.Confirmed =
+    (record it { left = it.left - it.cost; stage = types.Stage.Idle },
+      types.Effect.Perform it.number it.action it.cost)
+again it types.Stage.Asked = (it, types.Effect.AskPerson it.number it.action it.cost)
+again it types.Stage.Idle = ask it it.action it.cost
+
+abbrev pub confirm : Guard → Stage → ℕ → Guard × Effect
+confirm it types.Stage.Idle _ = (it, types.Effect.Stale)
+confirm it _ question =
+    cond (eqb question it.number) (record it { stage = types.Stage.Confirmed }, types.Effect.Confirmed it.number)
+      (it, types.Effect.Stale)
 
 abbrev pub running : Guard → Command → Guard × Effect
-running it (types.Command.Spend cost) =
-    cond (ltb it.left cost) (it, types.Effect.OverBudget) (record it { left = it.left - cost }, types.Effect.Allow cost)
-running it (types.Command.Act wanted) =
-    cond (not it.confirmed || not (eqb wanted it.action)) (it, types.Effect.AskPerson wanted)
-      (record it { confirmed = false }, types.Effect.Perform wanted)
-running it (types.Command.Confirm allowed) =
-    (record it { confirmed = true; action = allowed }, types.Effect.Confirmed allowed)
+running it (types.Command.Spend price) =
+    cond (ltb it.left price) (it, types.Effect.OverBudget) (record it { left = it.left - price }, types.Effect.Allow)
+running it (types.Command.Act wanted price) =
+    cond (ltb it.left price) (it, types.Effect.OverBudget)
+      (cond (eqb wanted it.action && eqb price it.cost) (again it it.stage) (ask it wanted price))
+running it (types.Command.Confirm question) = confirm it it.stage question
 running it types.Command.Stop = (record it { stopped = true }, types.Effect.Stopped)
 
 abbrev pub step : Guard → Command → Guard × Effect
 step it command = cond it.stopped (it, types.Effect.Stopped) (running it command)
 
--- What the promises count, in the answers and in the commands.
-abbrev pub allowed : Effect → ℕ
-allowed (types.Effect.Allow cost) = cost
-allowed _ = 0
+-- What the promises count. A cost is the one that was asked about, whatever the answer says.
+abbrev pub costs : Command → Effect → ℕ
+costs (types.Command.Spend price) types.Effect.Allow = price
+costs (types.Command.Act _ price) (types.Effect.Perform _ _ _) = price
+costs _ _ = 0
 
 abbrev pub performs : ℕ → Effect → ℕ
-performs action (types.Effect.Perform other) = cond (eqb other action) 1 0
+performs number (types.Effect.Perform other _ _) = cond (eqb other number) 1 0
 performs _ _ = 0
+
+abbrev pub asks : (number action cost : ℕ) → Effect → ℕ
+asks number action cost (types.Effect.AskPerson other wanted price) =
+    cond (eqb other number && (eqb wanted action && eqb price cost)) 1 0
+asks _ _ _ _ = 0
+
+-- Whether the answer to this question is used for another action, or at another cost.
+abbrev pub performs_other : (number action cost : ℕ) → Effect → ℕ
+performs_other number action cost (types.Effect.Perform other done price) =
+    cond (eqb other number && not (eqb done action && eqb price cost)) 1 0
+performs_other _ _ _ _ = 0
 
 -- Whether it lets the agent do anything at all.
 abbrev pub does : Effect → ℕ
-does (types.Effect.Allow _) = 1
-does (types.Effect.Perform _) = 1
+does types.Effect.Allow = 1
+does (types.Effect.Perform _ _ _) = 1
 does _ = 0
 
-abbrev pub confirms : ℕ → Command → ℕ
-confirms action (types.Command.Confirm other) = cond (eqb other action) 1 0
-confirms _ _ = 0
-
--- No person has allowed this action yet.
+-- No person has said yes to this question.
 abbrev pub DoesntConfirm : ℕ → Command → Type 0
-DoesntConfirm action (types.Command.Confirm other) = other ≢ action
+DoesntConfirm number (types.Command.Confirm other) = other ≢ number
 DoesntConfirm _ _ = ⊤
 
 abbrev pub NotConfirmed : ℕ → List Command → Type 0
-NotConfirmed action = Every (DoesntConfirm action)
+NotConfirmed number = Every (DoesntConfirm number)

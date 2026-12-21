@@ -1,5 +1,8 @@
-//! One action that needs a yes: a deployment, a payout, a deletion, access to a file. Each yes allows it once.
-//! If what is to be done changes, that is another action, with a process of its own.
+//! One action that needs a yes each time: a deployment, a payout, a deletion. Each question has a number, and a yes
+//! names it, so a second click, or a yes to an older question, allows nothing.
+//!
+//! The core doesn't know who is asking. The host lets only the right people send `Approve` and `Revoke`. If what is to
+//! be done changes, that is another action, with a process of its own.
 
 #![targets("x86_64-linux")]
 
@@ -9,24 +12,33 @@ use vow::Process;
 
 #[derive(Clone, Copy)]
 pub enum Command {
-    Approve,
-    Revoke,
     /// Somebody wants to do it now.
     Run,
+    /// A person says yes to the question with this number.
+    Approve(u64),
+    /// Everything asked and allowed so far is off.
+    Revoke,
 }
 
 #[derive(Clone, Copy)]
 pub enum Effect {
-    Approved,
+    /// The number of the question, from 1. Show it to a person, with what is to be done.
+    AskPerson(u64),
+    Approved(u64),
+    /// Do it. This was allowed by the answer to this question, which is used up now.
+    Execute(u64),
+    /// This isn't the open question.
+    Stale,
     Revoked,
-    /// Do it.
-    Execute,
-    /// Nobody has allowed it, or it was done since.
+    /// The numbers have run out.
     Refused,
 }
 
 #[derive(Clone, Copy)]
-pub struct Approval { approved: bool }
+pub enum Stage { Idle, Asked, Approved }
+
+#[derive(Clone, Copy)]
+pub struct Approval { number: u64, stage: Stage }
 
 impl Process for Approval {
     type Command = Command;
@@ -36,14 +48,31 @@ impl Process for Approval {
 
     #[total]
     fn apply(self, command: Command) -> (Approval, Effect) {
+        let Approval { number, stage } = self;
         match command {
-            Command::Approve => (Approval { approved: true }, Effect::Approved),
-            Command::Revoke => (Approval { approved: false }, Effect::Revoked),
             Command::Run => {
-                if !self.approved {
+                if number == u64::MAX {
                     return (self, Effect::Refused);
                 }
-                (Approval { approved: false }, Effect::Execute)
+                match stage {
+                    Stage::Approved => (Approval { number: number + 1, stage: Stage::Idle }, Effect::Execute(number)),
+                    _ => (Approval { number, stage: Stage::Asked }, Effect::AskPerson(number)),
+                }
+            }
+            Command::Approve(asked) => match stage {
+                Stage::Idle => (self, Effect::Stale),
+                _ => {
+                    if asked != number {
+                        return (self, Effect::Stale);
+                    }
+                    (Approval { number, stage: Stage::Approved }, Effect::Approved(number))
+                }
+            },
+            Command::Revoke => {
+                if number == u64::MAX {
+                    return (Approval { number, stage: Stage::Idle }, Effect::Revoked);
+                }
+                (Approval { number: number + 1, stage: Stage::Idle }, Effect::Revoked)
             }
         }
     }
@@ -52,19 +81,21 @@ impl Process for Approval {
 #[total]
 pub fn guard(history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step specs.start history.now }
-    ensures needs_approval { specs.total specs.executes result ≤ specs.total specs.approves history.now }
-    // Two clicks on "approve" allow it once: approvals can't be saved up.
-    ensures once {
-        (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
-        → specs.total specs.executes (specs.part before during result) ≤ 1 + specs.total specs.approves during
+    // However often people click, the answer to one question allows it once.
+    ensures once { (number : ℕ) → specs.total (specs.executes number) result ≤ 1 }
+    ensures needs_yes {
+        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
+        → specs.NotApproved number before → specs.total (specs.executes number) (take (length before) result) ≡ 0
     }
+    // After a revocation, an answer to a question from before it allows nothing.
     ensures revoked {
-        (before during after : List types.Command)
-        → history.now ≡ before ++ ((types.Command.Revoke ∷ during) ++ after) → specs.NotApproved during
-        → specs.total specs.executes (specs.part before (types.Command.Revoke ∷ during) result) ≡ 0
+        (number : ℕ) (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Run ∷ during) ++ (types.Command.Revoke ∷ after))
+        → specs.total (specs.asks number) (specs.part before [ types.Command.Run ] result) ≡ 1
+        → specs.total (specs.executes number) (specs.rest before (types.Command.Run ∷ during) result) ≡ 0
     }
 {
-    vow::run(Approval { approved: false }, history)
+    vow::run(Approval { number: 1, stage: Stage::Idle }, history)
 }
 
 #[unconfined]

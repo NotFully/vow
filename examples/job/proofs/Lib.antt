@@ -1,60 +1,74 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, ltb, refl, ℕ, ⊤, ◌-◌, ◌≡◌
+from RattleGenerated.Prelude use cond, ltb, ℕ, ⊤, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.job.crate.needs use
-    run-returns-clause-alone-goal, run-returns-clause-each_try_once-goal, run-returns-clause-finished-goal,
+    run-returns-clause-alone-goal, run-returns-clause-done-goal, run-returns-clause-each_try_once-goal,
     run-returns-clause-limited-goal
-from Rattle.job.specs use DoesntEnd, Valid, finishes, runs, runs_other, runs_try, step
+from Rattle.job.specs use DoesntFail, Valid, extends, runs, runs_other, runs_try, start, starts, step
 from Rattle.job.types use Command, Effect, Job, Stage
 use Rattle.job.types as types
-from Rattle.vow.specs.Lemmas.Promises use 
-    Affords, Hushed, Opens, Stays, always, at_most, onward, since
-from std.Path use ◌∙◌
+from Rattle.vow.specs use replay
+from Rattle.vow.specs.Lemmas.Promises use
+    Affords, Hushed, Opens, Settles, Stays, always, at_most, calm_since,
+    remains, replay_valid, settled, since, still, total
+from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
 
 stays : Stays step Valid
 stays job command ok = grind_qf
 
-limited : Affords step Valid (λ job. job.limit - job.tries) runs (λ _. 0)
+limited : Settles step Valid (λ job. job.limit - job.tries) runs extends
 limited job command ok = grind_qf
 
 each_once : (number : ℕ) → Affords step Valid (λ job. cond (ltb job.tries number) 1 0) (runs_try number) (λ _. 0)
 each_once number job command ok = grind_qf
 
-abbrev IsRunning : Stage → Type 0
-IsRunning types.Stage.Running = ⊤
-IsRunning _ = ⊥
-
--- This try has it.
+-- This try has it, or it is done.
 abbrev At : ℕ → Job → Type 0
-At number job = IsRunning job.stage × (job.tries ≡ number)
+At number job = elim job.stage [
+  | types.Stage.Running ↦ job.tries ≡ number
+  | types.Stage.Finished ↦ ⊤
+  | types.Stage.Waiting ↦ ⊥
+  | types.Stage.Failed ↦ ⊥
+  ]
 
-starts : (number : ℕ)
-    → Opens step Valid (At number) (DoesntEnd number) (runs_other number) (runs_try number) types.Command.Next
-starts number job ok given = ((grind_qf, grind_qf), grind_qf)
+begins : (number : ℕ)
+    → Opens step Valid (At number) (DoesntFail number) (runs_other number) (runs_try number) types.Command.Next
+begins number job ok given = (grind_qf, grind_qf)
 
-at : (number : ℕ) → Hushed step Valid (At number) (DoesntEnd number) (runs_other number)
-at number job command ok calm allowed = ((grind_qf, grind_qf), grind_qf)
+at : (number : ℕ) → Hushed step Valid (At number) (DoesntFail number) (runs_other number)
+at number job command ok calm allowed = (grind_qf, grind_qf)
+
+-- This try has begun, so its word counts.
+abbrev Begun : ℕ → Job → Type 0
+Begun number job = (1 ≤ number) × (number ≤ job.tries)
+
+begun : (number : ℕ) → Hushed step Valid (Begun number) (λ _. ⊤) (λ _. 0)
+begun number job command ok calm _ = ((calm.0, grind_qf), grind_qf)
+
+beginning : (number : ℕ) → Opens step Valid (Begun number) (λ _. ⊤) (λ _. 0) (runs_try number) types.Command.Next
+beginning number job ok given = ((grind_qf, grind_qf), grind_qf)
 
 abbrev IsFinished : Stage → Type 0
 IsFinished types.Stage.Finished = ⊤
 IsFinished _ = ⊥
 
-ends : (number : ℕ)
-    → Opens step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs finishes (types.Command.Done number)
-ends number job ok given = (grind_qf, grind_qf)
-
-over : Hushed step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs
+over : Hushed step Valid (λ job. IsFinished job.stage) (λ _. ⊤) starts
 over job command ok calm _ = (grind_qf, grind_qf)
+
+finishes : (number : ℕ) (job : Job) → Begun number job
+    → IsFinished (step job (types.Command.Done number)).0.stage
+      × (starts (step job (types.Command.Done number)).1 ≡ 0)
+finishes number job calm = (grind_qf (calm.0, calm.1), grind_qf)
 
 pub run-returns-clause-limited {𝓁} : run-returns-clause-limited-goal {𝓁}
 run-returns-clause-limited known =
     rw known.run.ensures.value (
-      at_most step Valid (λ job. job.limit - job.tries) runs stays limited _ known.args.history.now omega
-        known.args.limit omega)
+      omega (settled step Valid (λ job. job.limit - job.tries) runs extends stays limited (start known.args.limit)
+          known.args.history.now omega))
 
 pub run-returns-clause-each_try_once {𝓁} : run-returns-clause-each_try_once-goal {𝓁}
 run-returns-clause-each_try_once known number =
@@ -65,11 +79,21 @@ run-returns-clause-each_try_once known number =
 pub run-returns-clause-alone {𝓁} : run-returns-clause-alone-goal {𝓁}
 run-returns-clause-alone known number before during after is =
     rw (known.run.ensures.value, is) (
-      since step Valid (At number) (DoesntEnd number) (runs_other number) stays (runs_try number) types.Command.Next
-        (starts number) (at number) _ before during after omega)
+      since step Valid (At number) (DoesntFail number) (runs_other number) stays (runs_try number) types.Command.Next
+        (begins number) (at number) _ before during after omega)
 
-pub run-returns-clause-finished {𝓁} : run-returns-clause-finished-goal {𝓁}
-run-returns-clause-finished known number before after is =
+pub run-returns-clause-done {𝓁} : run-returns-clause-done-goal {𝓁}
+run-returns-clause-done known number before during after is =
+    let next : Command = types.Command.Next in
+    let done : Command = types.Command.Done number in
+    let first = start known.args.limit in
+    let here = replay step (replay step first before) (next ∷ during) in
+    let fine = replay_valid step Valid stays (replay step first before) (next ∷ during)
+          (replay_valid step Valid stays first before omega) in
     rw (known.run.ensures.value, is) (λ given.
-      onward step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs stays finishes (types.Command.Done number)
-        (ends number) over _ before after omega given (always after))
+      let calm = calm_since step Valid (Begun number) (λ _. ⊤) (λ _. 0) stays (runs_try number) next (beginning number)
+            (begun number) first before during (done ∷ after) omega given (always during) in
+      let now = finishes number here calm in
+      ap (total starts) (remains step first before (next ∷ during) (done ∷ after))
+      ∙ omega (now.1, still step Valid (λ job. IsFinished job.stage) (λ _. ⊤) starts stays over (step here done).0 after
+            (stays here done fine) now.0 (always after)))

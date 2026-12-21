@@ -1,0 +1,69 @@
+# Regras para hosts
+
+[Voltar ao README](README.pt-BR.md) · [English](HOST.md) · [Русский](HOST.ru.md) · [简体中文](HOST.zh-CN.md) · [Español](HOST.es.md) · **Português** · [Deutsch](HOST.de.md)
+
+Um núcleo de `vow` só decide. O seu serviço, o host, guarda os comandos, pergunta ao núcleo e executa os efeitos. As promessas são provadas para o núcleo. Estas seis regras fazem com que elas valham também para os seus usuários.
+
+**1. Guarde o comando e obtenha a decisão sobre ele em uma única transação, com uma trava.** Senão, dois workers leem o mesmo histórico, e os dois enviam o dinheiro.
+
+**2. Execute só o efeito do seu próprio comando.** Os outros pertencem a quem os guardou.
+
+**3. Informe a origem de cada comando que chega** e guarde-o uma única vez: o id de um webhook, com o tipo de remetente na frente, para que um remetente não gaste o nome de outro. Já ter chegado antes não quer dizer que o efeito foi executado.
+
+**4. Decida o que significa uma queda entre decidir e executar.** Há três casos:
+
+| O efeito | Depois de uma queda | Exemplo |
+|---|---|---|
+| O outro lado não reconhece uma chamada repetida | Nunca repita. Deixe uma pessoa verificar. | `refund` |
+| Uma chamada curta com chave de idempotência | Repita com a mesma chave, antes de qualquer outro mais novo e antes que a chave expire | `order` |
+| Um trabalho que leva tempo e pode ser refeito | Diga ao núcleo que a tentativa falhou e deixe que ele decida sobre outra | `work` |
+
+Nunca trate um trabalho como uma chamada curta. Uma tarefa que mata o seu worker começaria de novo e de novo como a mesma tentativa, e o limite não significaria nada.
+
+**5. Deixe uma parada ou uma revogação passar na frente.** Ela não pode esperar por efeitos mais antigos, e cancela os que não começaram. O que já começou pode ter acontecido, então deixe uma pessoa verificar. Logo antes de executar um efeito, pergunte se ele ainda está valendo.
+
+**6. Decida quem pode dizer o quê.** O núcleo não conhece ninguém. Um cliente, um worker ou um agente só pede. O seu host escolhe o comando, diz que horas são, mede o custo e deixa que só a pessoa certa aprove, confirme ou pare. Coloque em um comando apenas números que você mesmo interpretou. Uma quebra de linha no texto de alguém seria outro comando. Confira se há um efeito para cada comando.
+
+## O diário
+
+[`vow_journal.py`](../python/vow_journal.py) cumpre as regras 1 a 3 com SQLite e ajuda com a 4 e a 5: `redo` diz se um efeito pode ser repetido, `overtakes` serve para uma parada, e `begin` diz se um efeito ainda está valendo.
+
+```python
+from vow_client import Core
+from vow_journal import Journal
+
+jobs = Journal("jobs.db", Core("job"), redo=False)  # each thread or program opens its own
+jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
+jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
+```
+
+Este é o host completo de uma tarefa, tirado de [`example_host.py`](../python/example_host.py). Ao lado dele estão os de um reembolso e de um pedido.
+
+```python
+def work(journal, name, limit, do, lease):
+    """Does a job, if it is free. Any number of workers may call it, as often as they like.
+
+    `do(number)` does the work, and raises an exception if it can't. A worker that takes longer than `lease` seconds is
+    taken for dead, and then somebody else may start while it is still at it. So give a lease that is long enough.
+    """
+    start = journal.started(name) or f"job {limit}"  # a new limit is only for new jobs
+    while True:
+        effect = journal.peek(name, start, "next")
+        if effect[0] == "busy" and journal.age(name, ("run", effect[1])) > lease:
+            journal.tell(name, None, f"failed {effect[1]}")
+            continue
+        if effect[0] != "run":
+            return effect  # busy, finished or give_up, and nothing was stored
+        effect = journal.tell(name, start, "next").effect
+        if effect[0] != "run":
+            continue  # another worker was faster
+        try:
+            do(effect[1])
+        except Exception:
+            return journal.tell(name, None, f"failed {effect[1]}").effect
+        return journal.tell(name, None, f"done {effect[1]}").effect
+```
+
+[`test_hosts.py`](../tests/test_hosts.py) mata os workers deste host com sinais de verdade, coloca-os para competir e faz o banco e a loja falharem. Os hosts são testados, não provados.
+
+Quem confirma que nenhum dinheiro foi enviado precisa ter certeza: um pedido lento ao banco ainda pode estar em andamento.

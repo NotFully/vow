@@ -1,16 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, eqb, false, refl, true, ℕ, ⊤, ◌&&◌, ◌≡◌, ◌≢◌
+from RattleGenerated.Prelude use cond, false, leb, ltb, refl, true, ℕ, ⊤, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.agent.crate.needs use
-    guard-returns-clause-asked_first-goal, guard-returns-clause-confirmed-goal, guard-returns-clause-stopped-goal,
-    guard-returns-clause-within_budget-goal
-from Rattle.agent.specs use DoesntConfirm, Valid, allowed, confirms, does, performs, step
-from Rattle.agent.types use Command, Effect, Guard
+    guard-returns-clause-as_asked-goal, guard-returns-clause-needs_yes-goal, guard-returns-clause-once-goal,
+    guard-returns-clause-stopped-goal, guard-returns-clause-within_budget-goal
+from Rattle.agent.specs use DoesntConfirm, Valid, asks, costs, does, performs, performs_other, start, step
+from Rattle.agent.types use Command, Effect, Guard, Stage
 use Rattle.agent.types as types
-from Rattle.vow.specs.Lemmas.Promises use 
-    Affords, Hushed, Stays, Stops, always, at_most, covered, for_good, until
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Opens, Settles, Stays, Stops, always, at_most, for_good, onward, spent, until
 from std.Path use ◌∙◌
 
 pub ruleset default_tactic = auto
@@ -18,21 +17,50 @@ pub ruleset default_tactic = auto
 stays : Stays step Valid
 stays _ _ _ = tt
 
-within : Affords step Valid (λ it. it.left) allowed (λ _. 0)
+within : Settles step Valid (λ it. it.left) costs (λ _ _. 0)
 within it command ok = grind_qf
 
--- This action may be done once if the last yes was for it.
+-- Whether the answer to this question may still be used.
 abbrev left : ℕ → Guard → ℕ
-left action it = cond (it.confirmed && eqb it.action action) 1 0
+left number it = elim it.stage [
+  | types.Stage.Idle ↦ cond (ltb it.number number) 1 0
+  | types.Stage.Asked ↦ cond (leb it.number number) 1 0
+  | types.Stage.Confirmed ↦ cond (leb it.number number) 1 0
+  ]
 
-once : (action : ℕ) → Affords step Valid (left action) (performs action) (confirms action)
-once action it command ok = grind_qf
+at_most_one : (number : ℕ) (it : Guard) → left number it ≤ 1
+at_most_one number it = grind_qf
 
-abbrev Unasked : ℕ → Guard → Type 0
-Unasked action it = it.confirmed ≡ true → it.action ≢ action
+once : (number : ℕ) → Affords step Valid (left number) (performs number) (λ _. 0)
+once number it command ok = grind_qf
 
-unasked : (action : ℕ) → Hushed step Valid (Unasked action) (DoesntConfirm action) (performs action)
-unasked action it command ok calm none = (grind_qf, grind_qf)
+abbrev Unanswered : ℕ → Guard → Type 0
+Unanswered number it = elim it.stage [
+  | types.Stage.Confirmed ↦ it.number ≢ number
+  | types.Stage.Asked ↦ ⊤
+  | types.Stage.Idle ↦ ⊤
+  ]
+
+unanswered : (number : ℕ) → Hushed step Valid (Unanswered number) (DoesntConfirm number) (performs number)
+unanswered number it command ok calm none = (grind_qf, grind_qf)
+
+-- The question is about this action at this cost, or it is over.
+abbrev Open : Stage → Type 0
+Open types.Stage.Idle = ⊥
+Open _ = ⊤
+
+abbrev About : (number action cost : ℕ) → Guard → Type 0
+About number action cost it =
+    (number ≤ it.number) × (it.number ≡ number → Open it.stage → (it.action ≡ action) × (it.cost ≡ cost))
+
+about : (number action cost : ℕ)
+    → Hushed step Valid (About number action cost) (λ _. ⊤) (performs_other number action cost)
+about number action cost it command ok calm _ = ((grind_qf, λ same waits. (grind_qf, grind_qf)), grind_qf)
+
+asking : (number action cost wanted price : ℕ)
+    → Opens step Valid (About number action cost) (λ _. ⊤) (performs_other number action cost) (asks number action cost)
+      (types.Command.Act wanted price)
+asking number action cost wanted price it ok given = ((grind_qf, λ same waits. (grind_qf, grind_qf)), grind_qf)
 
 abbrev Over : Guard → Type 0
 Over it = it.stopped ≡ true
@@ -46,19 +74,26 @@ over it command ok calm _ = (grind_qf, grind_qf)
 pub guard-returns-clause-within_budget {𝓁} : guard-returns-clause-within_budget-goal {𝓁}
 guard-returns-clause-within_budget known =
     rw known.run.ensures.value (
-      at_most step Valid (λ it. it.left) allowed stays within _ known.args.history.now tt known.args.budget omega)
+      spent step Valid (λ it. it.left) costs stays within _ known.args.history.now tt known.args.budget omega)
 
-pub guard-returns-clause-confirmed {𝓁} : guard-returns-clause-confirmed-goal {𝓁}
-guard-returns-clause-confirmed known action =
+pub guard-returns-clause-once {𝓁} : guard-returns-clause-once-goal {𝓁}
+guard-returns-clause-once known number =
     rw known.run.ensures.value (
-      covered step Valid (left action) (performs action) (confirms action) stays (once action) _
-        known.args.history.now tt refl)
+      at_most step Valid (left number) (performs number) stays (once number) _ known.args.history.now tt 1
+        (at_most_one number (start known.args.budget)))
 
-pub guard-returns-clause-asked_first {𝓁} : guard-returns-clause-asked_first-goal {𝓁}
-guard-returns-clause-asked_first known action before after is none =
+pub guard-returns-clause-needs_yes {𝓁} : guard-returns-clause-needs_yes-goal {𝓁}
+guard-returns-clause-needs_yes known number before after is none =
     rw (known.run.ensures.value, is) (
-      until step Valid (Unasked action) (DoesntConfirm action) (performs action) stays (unasked action) _
-        before after tt grind_qf none)
+      until step Valid (Unanswered number) (DoesntConfirm number) (performs number) stays (unanswered number) _
+        before after tt tt none)
+
+pub guard-returns-clause-as_asked {𝓁} : guard-returns-clause-as_asked-goal {𝓁}
+guard-returns-clause-as_asked known number action cost wanted price before after is =
+    rw (known.run.ensures.value, is) (λ given.
+      onward step Valid (About number action cost) (λ _. ⊤) (performs_other number action cost) stays
+        (asks number action cost) (types.Command.Act wanted price) (asking number action cost wanted price)
+        (about number action cost) _ before after tt given (always after))
 
 pub guard-returns-clause-stopped {𝓁} : guard-returns-clause-stopped-goal {𝓁}
 guard-returns-clause-stopped known before after is =

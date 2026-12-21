@@ -1,12 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, ℕ
+-- The imports are more than this file needs, so that yours finds what it needs.
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌<◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.NAME.crate.needs use decide-returns-clause-once-goal
 from Rattle.NAME.specs use Valid, notices, step
 from Rattle.NAME.types use Command, Effect, State
-from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, at_most
+use Rattle.NAME.types as types
+from Rattle.vow.specs.Lemmas.Promises use
+    Affords, Every, Hushed, Opens, Settles, Stays, Stops, always, at_most, balanced, covered, for_good, kept, onward,
+    silent, since, spent, tally, total, until, within
+from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
 

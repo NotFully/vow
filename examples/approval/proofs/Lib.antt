@@ -1,51 +1,86 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, false, refl, ℕ, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use [], cond, leb, ℕ, ⊤, ◌-◌, ◌<◌, ◌∷◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.approval.crate.needs use
-    guard-returns-clause-needs_approval-goal, guard-returns-clause-once-goal, guard-returns-clause-revoked-goal
-from Rattle.approval.specs use IsntApproval, Valid, approves, executes, step
-from Rattle.approval.types use Approval, Command, Effect
+    guard-returns-clause-needs_yes-goal, guard-returns-clause-once-goal, guard-returns-clause-revoked-goal
+from Rattle.approval.specs use DoesntApprove, Valid, asks, executes, start, step
+from Rattle.approval.types use Approval, Command, Effect, Stage
 use Rattle.approval.types as types
-from Rattle.vow.specs.Lemmas.Promises use 
-    Affords, Hushed, Stays, Stops, covered, silent, within
-from std.Path use ◌∙◌
+from Rattle.vow.specs use replay
+from Rattle.vow.specs.Lemmas.Promises use
+    Affords, Hushed, Opens, Stays, always, at_most, calm_since, remains, replay_valid, still, total, until
+from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
 
 stays : Stays step Valid
 stays _ _ _ = tt
 
-abbrev left : Approval → ℕ
-left it = cond it.approved 1 0
-
-once : Affords step Valid left executes approves
-once it command ok = grind_qf
-
-at_most_one : (it : Approval) → left it ≤ 1
-at_most_one it = grind_qf
-
-abbrev Closed : Approval → Type 0
-Closed it = it.approved ≡ false
-
-stops : Stops step Valid Closed IsntApproval executes types.Command.Revoke
-stops _ _ = (refl, refl)
-
-closed : Hushed step Valid Closed IsntApproval executes
-closed it command ok calm allowed = (grind_qf, grind_qf)
-
-pub guard-returns-clause-needs_approval {𝓁} : guard-returns-clause-needs_approval-goal {𝓁}
-guard-returns-clause-needs_approval known =
-    rw known.run.ensures.value (
-      covered step Valid left executes approves stays once _ known.args.history.now tt refl)
+once : (number : ℕ) → Affords step Valid (λ it. cond (leb it.number number) 1 0) (executes number) (λ _. 0)
+once number it command ok = grind_qf
 
 pub guard-returns-clause-once {𝓁} : guard-returns-clause-once-goal {𝓁}
-guard-returns-clause-once known before during after is =
+guard-returns-clause-once known number =
+    rw known.run.ensures.value (
+      at_most step Valid (λ it. cond (leb it.number number) 1 0) (executes number) stays (once number) _
+        known.args.history.now tt 1 grind_qf)
+
+-- This question isn't answered with yes.
+abbrev Unanswered : ℕ → Approval → Type 0
+Unanswered number it = elim it.stage [
+  | types.Stage.Approved ↦ it.number ≢ number
+  | types.Stage.Asked ↦ ⊤
+  | types.Stage.Idle ↦ ⊤
+  ]
+
+unanswered : (number : ℕ) → Hushed step Valid (Unanswered number) (DoesntApprove number) (executes number)
+unanswered number it command ok calm none = (grind_qf, grind_qf)
+
+pub guard-returns-clause-needs_yes {𝓁} : guard-returns-clause-needs_yes-goal {𝓁}
+guard-returns-clause-needs_yes known number before after is none =
     rw (known.run.ensures.value, is) (
-      within step Valid left executes approves stays once 1 (λ it _. at_most_one it) _ before during after tt)
+      until step Valid (Unanswered number) (DoesntApprove number) (executes number) stays (unanswered number) _
+        before after tt tt none)
+
+-- The question was asked, and there is a number after it.
+abbrev Asked : ℕ → Approval → Type 0
+Asked number it = (number ≤ it.number) × (number < 2 ^ 64 - 1)
+
+-- Every number is one that a `u64` can hold.
+abbrev Fits : Approval → Type 0
+Fits it = it.number ≤ 2 ^ 64 - 1
+
+fits : Stays step Fits
+fits it command ok = grind_qf
+
+asking : (number : ℕ) → Opens step Fits (Asked number) (λ _. ⊤) (λ _. 0) (asks number) types.Command.Run
+asking number it ok given = ((grind_qf, grind_qf), grind_qf)
+
+asked_fits : (number : ℕ) → Hushed step Fits (Asked number) (λ _. ⊤) (λ _. 0)
+asked_fits number it command ok calm _ = ((grind_qf, calm.1), grind_qf)
+
+abbrev Past : ℕ → Approval → Type 0
+Past number it = number < it.number
+
+past : (number : ℕ) → Hushed step Fits (Past number) (λ _. ⊤) (executes number)
+past number it command ok calm _ = (grind_qf, grind_qf)
+
+revokes : (number : ℕ) (it : Approval) → Asked number it
+    → Past number (step it types.Command.Revoke).0 × (executes number (step it types.Command.Revoke).1 ≡ 0)
+revokes number it calm = (grind_qf (calm.0, calm.1), grind_qf)
 
 pub guard-returns-clause-revoked {𝓁} : guard-returns-clause-revoked-goal {𝓁}
-guard-returns-clause-revoked known before during after is none =
-    rw (known.run.ensures.value, is) (
-      silent step Valid Closed IsntApproval executes stays types.Command.Revoke stops closed _ before during after tt none)
+guard-returns-clause-revoked known number before during after is =
+    let run : Command = types.Command.Run in
+    let here = replay step (replay step start before) (run ∷ during) in
+    let fine = replay_valid step Fits fits (replay step start before) (run ∷ during)
+          (replay_valid step Fits fits start before omega) in
+    rw (known.run.ensures.value, is) (λ given.
+      let calm = calm_since step Fits (Asked number) (λ _. ⊤) (λ _. 0) fits (asks number) run (asking number)
+            (asked_fits number) start before during (types.Command.Revoke ∷ after) omega given (always during) in
+      let now = revokes number here calm in
+      ap (total (executes number)) (remains step start before (run ∷ during) (types.Command.Revoke ∷ after))
+      ∙ omega (now.1, still step Fits (Past number) (λ _. ⊤) (executes number) fits (past number)
+            (step here types.Command.Revoke).0 after (fits here types.Command.Revoke fine) now.0 (always after)))

@@ -15,20 +15,23 @@ fn command(line: &str) -> Option<Command> {
     if let Some(cost) = line.strip_prefix("spend ") {
         return Some(Command::Spend(cost.parse().ok()?));
     }
-    if let Some(action) = line.strip_prefix("act ") {
-        return Some(Command::Act(action.parse().ok()?));
+    if let Some(rest) = line.strip_prefix("act ") {
+        let (action, cost) = rest.split_once(' ')?;
+        return Some(Command::Act(action.parse().ok()?, cost.parse().ok()?));
     }
     Some(Command::Confirm(line.strip_prefix("confirm ")?.parse().ok()?))
 }
 
 fn show(effect: Effect) -> String {
     match effect {
-        Effect::Allow(cost) => format!("allow {}", cost),
-        Effect::Perform(action) => format!("perform {}", action),
-        Effect::AskPerson(action) => format!("ask_person {}", action),
-        Effect::Confirmed(action) => format!("confirmed {}", action),
+        Effect::Allow => String::from("allow"),
+        Effect::AskPerson(number, action, cost) => format!("ask_person {} {} {}", number, action, cost),
+        Effect::Confirmed(number) => format!("confirmed {}", number),
+        Effect::Stale => String::from("stale"),
+        Effect::Perform(number, action, cost) => format!("perform {} {} {}", number, action, cost),
         Effect::OverBudget => String::from("over_budget"),
         Effect::Stopped => String::from("stopped"),
+        Effect::Refused => String::from("refused"),
     }
 }
 

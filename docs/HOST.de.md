@@ -1,0 +1,69 @@
+# Regeln für Hosts
+
+[Zurück zur README](README.de.md) · [English](HOST.md) · [Русский](HOST.ru.md) · [简体中文](HOST.zh-CN.md) · [Español](HOST.es.md) · [Português](HOST.pt-BR.md) · **Deutsch**
+
+Ein `vow`-Kern entscheidet nur. Dein Dienst, der Host, speichert die Befehle, fragt den Kern und führt die Aktionen aus. Bewiesen sind die Versprechen für den Kern. Mit diesen sechs Regeln gelten sie auch für deine Nutzer.
+
+**1. Speichere den Befehl und hole seine Entscheidung in einer Transaktion, unter einer Sperre.** Sonst lesen zwei Worker denselben Verlauf, und beide senden das Geld.
+
+**2. Führe nur die Aktion deines eigenen Befehls aus.** Die anderen gehören denen, die sie gespeichert haben.
+
+**3. Benenne die Quelle jedes eingehenden Befehls** und speichere ihn nur einmal: die ID eines Webhooks, mit der Art des Absenders davor, damit kein Absender den Namen eines anderen verbraucht. Dass ein Befehl schon einmal kam, heißt nicht, dass seine Aktion ausgeführt wurde.
+
+**4. Lege fest, was ein Absturz zwischen Entscheiden und Ausführen bedeutet.** Es gibt drei Fälle:
+
+| Die Aktion | Nach einem Absturz | Beispiel |
+|---|---|---|
+| Die Gegenseite erkennt einen wiederholten Aufruf nicht | Nie wiederholen. Lass einen Menschen nachsehen. | `refund` |
+| Ein kurzer Aufruf mit Idempotenzschlüssel | Mit demselben Schlüssel wiederholen, vor allem Neueren und bevor der Schlüssel abläuft | `order` |
+| Arbeit, die dauert und noch einmal gemacht werden darf | Sag dem Kern, dass der Versuch gescheitert ist, und lass ihn über den nächsten entscheiden | `work` |
+
+Behandle Arbeit nie wie einen kurzen Aufruf. Ein Auftrag, der seinen Worker umbringt, würde immer wieder als derselbe Versuch starten, und sein Limit wäre bedeutungslos.
+
+**5. Lass einen Stopp oder einen Widerruf überholen.** Er darf nicht auf ältere Aktionen warten und sagt die ab, die noch nicht begonnen haben. Was begonnen hat, ist vielleicht schon geschehen, also lass einen Menschen nachsehen. Frag direkt vor dem Ausführen, ob die Aktion noch gilt.
+
+**6. Lege fest, wer was sagen darf.** Der Kern kennt keine Menschen. Ein Kunde, ein Worker oder ein Agent bittet nur. Dein Host wählt den Befehl, sagt, wie spät es ist, misst die Kosten und lässt nur die richtige Person freigeben, bestätigen oder stoppen. Setz nur Zahlen in einen Befehl ein, die du selbst geparst hast. Ein Zeilenumbruch in fremdem Text wäre ein weiterer Befehl. Prüfe, dass es zu jedem Befehl genau eine Aktion gibt.
+
+## Das Journal
+
+[`vow_journal.py`](../python/vow_journal.py) hält die Regeln 1 bis 3 mit SQLite ein und hilft bei 4 und 5: `redo` sagt, ob eine Aktion wiederholt werden darf, `overtakes` ist für einen Stopp, und `begin` sagt, ob eine Aktion noch gilt.
+
+```python
+from vow_client import Core
+from vow_journal import Journal
+
+jobs = Journal("jobs.db", Core("job"), redo=False)  # each thread or program opens its own
+jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
+jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
+```
+
+Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung und eine Bestellung.
+
+```python
+def work(journal, name, limit, do, lease):
+    """Does a job, if it is free. Any number of workers may call it, as often as they like.
+
+    `do(number)` does the work, and raises an exception if it can't. A worker that takes longer than `lease` seconds is
+    taken for dead, and then somebody else may start while it is still at it. So give a lease that is long enough.
+    """
+    start = journal.started(name) or f"job {limit}"  # a new limit is only for new jobs
+    while True:
+        effect = journal.peek(name, start, "next")
+        if effect[0] == "busy" and journal.age(name, ("run", effect[1])) > lease:
+            journal.tell(name, None, f"failed {effect[1]}")
+            continue
+        if effect[0] != "run":
+            return effect  # busy, finished or give_up, and nothing was stored
+        effect = journal.tell(name, start, "next").effect
+        if effect[0] != "run":
+            continue  # another worker was faster
+        try:
+            do(effect[1])
+        except Exception:
+            return journal.tell(name, None, f"failed {effect[1]}").effect
+        return journal.tell(name, None, f"done {effect[1]}").effect
+```
+
+[`test_hosts.py`](../tests/test_hosts.py) beendet die Worker dieses Hosts mit echten Signalen, lässt sie gegeneinander laufen und Bank und Shop scheitern. Die Hosts sind getestet, nicht bewiesen.
+
+Wer bestätigt, dass kein Geld gesendet wurde, muss sicher sein: Ein langsamer Auftrag an die Bank kann noch laufen.

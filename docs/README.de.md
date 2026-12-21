@@ -10,9 +10,9 @@
 
 `vow` ist eine Bibliothek für [Rattle](https://github.com/anthropics/rattle), die Rust-ähnliche Sprache von Anthropic, deren Compiler Beweise über deinen Code prüft. Sie ist für Prozesse gedacht, in denen etwas nie zweimal, zu oft, zu spät oder ohne Erlaubnis geschehen darf: Buchungen, Freigaben, Aufträge, Zahlungen, die Aktionen eines KI-Agenten.
 
-- Ein Sitzplatz, ein Tisch oder eine Sperre hat **immer nur einen Inhaber**, und eine abgelaufene Reservierung lässt sich nicht bestätigen.
-- Eine gefährliche Aktion läuft **nur nach einem Ja**, und einmal für jedes Ja.
-- Ein Auftrag wird **höchstens** fünfmal versucht und nie wieder, sobald er erledigt ist.
+- Ein Sitzplatz, ein Tisch oder ein Benutzername hat **immer nur einen Inhaber**. Wem gesagt wurde „bis acht Uhr gehört es dir“, der kann es bis acht Uhr bestätigen.
+- Eine gefährliche Aktion läuft **nur nach einem Ja** auf genau diese Frage, und einmal.
+- Ein Auftrag wird **so oft versucht, wie du erlaubst**, und nie wieder, sobald ein Worker sagt, dass er erledigt ist.
 - Es fließt **nicht mehr Geld** zurück, als bezahlt wurde, egal wie oft die Bank ihre Meldung wiederholt.
 
 Du beweist, dass ein einzelner Schritt das Versprechen hält. Die Bibliothek beweist, dass jeder Verlauf von Befehlen es hält, mit Wiederholungen, Verspätungen und Neustarts, in beliebiger Reihenfolge.
@@ -30,7 +30,7 @@ Mit `vow` schreibst du die Regel einmal auf, als Versprechen. Der Compiler bewei
 
 ## So funktioniert es
 
-Ein Prozess besteht aus einem **Zustand**, den eingehenden **Befehlen** und den ausgehenden **Aktionen**. Eine reine Funktion, der **Schritt**, nimmt einen Zustand und einen Befehl und liefert den nächsten Zustand und eine Aktion.
+Ein Prozess besteht aus einem **Zustand**, den eingehenden **Befehlen** und den ausgehenden **Aktionen** (`Effect`). Eine reine Funktion, der **Schritt**, nimmt einen Zustand und einen Befehl und liefert den nächsten Zustand und eine Aktion.
 
 ```text
 Verlauf der Befehle             →  dein Schritt  →  Aktionen
@@ -55,23 +55,27 @@ Anthropic veröffentlicht keine Binärdateien. Deshalb lädt `setup.sh` den Comp
 
 ## Wofür es passt
 
-Such nach einem Satz mit „nie“ oder „höchstens“ über eine einzelne Sache mit eigenem Lebenslauf.
+Such nach einem Satz mit „nie“ oder „höchstens“ über eine einzelne Sache mit eigenem Lebenszyklus.
 
 | Dein Fall | Beginne mit |
 |---|---|
-| Ein Sitzplatz, ein Tisch, ein Hotelzimmer für eine Nacht, ein Arzttermin, ein Benutzername, eine Dateisperre | [`booking`](../examples/booking) |
-| Ware im Lager, Tickets ohne Platznummer, Verbindungen, Lizenzen | [`stock`](../examples/stock) |
-| Ein Deployment, eine Auszahlung oder eine Löschung mit Freigabe, ein Zugriff, der sich entziehen lässt | [`approval`](../examples/approval) |
+| Ein nummerierter Sitzplatz, ein Tisch, ein Hotelzimmer für eine Nacht, ein fester Arzttermin, ein Benutzername | [`booking`](../examples/booking) |
+| Ware im Lager, Verbindungen, Lizenzen: viele gleiche Dinge | [`stock`](../examples/stock) |
+| Ein Deployment, eine Auszahlung oder eine Löschung, die jedes Mal ein Ja braucht | [`approval`](../examples/approval) |
 | Eine Aufgabe in einer Warteschlange, ein Webhook, eine E-Mail, alles mit Wiederholungen | [`job`](../examples/job) |
-| Was ein KI-Agent oder ein Skript ausgeben und tun darf | [`agent`](../examples/agent) |
-| Eine Grenze für die Nutzung: Gutscheine, Anmeldecodes, Einladungen, Probezeiten | [`coupon`](../examples/coupon) |
+| Ein Budget und einmalige Erlaubnisse für das, worum ein KI-Agent oder ein Skript deinen Host bittet | [`agent`](../examples/agent) |
+| Eine Grenze für die Nutzung: Gutscheine, Einladungen, kostenlose Testphasen | [`coupon`](../examples/coupon) |
 | Etwas Regelmäßiges, das man beenden kann: Abbuchungen, Newsletter, Erinnerungen | [`subscription`](../examples/subscription) |
 | Geld, das hereinkommt und zurückgeht | [`order`](../examples/order), [`refund`](../examples/refund) |
+| Etwas, das durch ein Neueres ersetzt wird: ein Link zum Zurücksetzen des Passworts, ein Anmeldecode | [`subscription`](../examples/subscription) |
+| Etwas, das sich selbst sperrt, bis ein Mensch es öffnet: zu viele falsche Passwörter | [`approval`](../examples/approval) |
+
+`tools/new.sh NAME BEISPIEL` beginnt deinen Prozess mit einer Kopie von einem davon.
 
 Es passt nicht für alles:
 
-- **„Irgendwann passiert es.“** Bewiesen wird, dass eine E-Mail nicht zweimal gesendet wird, nicht, dass sie ankommt.
-- **Regeln über vieles zugleich.** Der Zustand kann noch keine Liste enthalten. Es gibt also einen Prozess pro Platz und keinen für „höchstens der halbe Saal“.
+- **„Irgendwann passiert es.“** Bewiesen wird, dass ein Auftrag höchstens fünfmal startet, nicht, dass er je gelingt.
+- **Regeln über vieles zugleich.** Der Zustand kann noch keine Liste enthalten. Vier Plätze nebeneinander sind vier Buchungen, und dein Host muss alle wieder freigeben, wenn er nicht jede bekommt.
 - **Berechnungen, Berichte und Suche.** Dort gibt es weder Befehle noch Versprechen.
 
 ## Dein erster Prozess
@@ -216,7 +220,7 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ```text
 [FAILED] promo theorem 4.2s
-23 | limited state command ok = grind_qf
+29 | limited state command ok = grind_qf
       The hypotheses hold, and the goal fails, where it asks for
       `left (step state command).0 + discounts (step state command).1 ≤ left state + 0`,
       at `left (step state command).0` = `1`, `discounts (step state command).1` = `1`,
@@ -227,18 +231,19 @@ Den Fall hat er selbst gefunden: Eine Einlösung ist übrig, ein Rabatt wird geg
 
 ## Versprechen
 
-| Versprechen | Satz | Was du über einen Schritt beweist |
-|---|---|---|
-| Höchstens *N*-mal | `at_most` | Jede Aktion passt in den Rest von *N* |
-| Nicht mehr hinaus als herein | `covered` | Aktionen verbrauchen nur, was Befehle eingebracht haben |
-| Höchstens *N*, plus was Befehle erlauben | `kept` | Dasselbe, aber am Anfang ist schon etwas da |
-| Dasselbe in jedem Teil des Verlaufs | `within` | Dasselbe, und eine Grenze für den möglichen Rest |
-| Stille nach einem Befehl | `silent` | Der Befehl beginnt die Stille, und kein erlaubter Befehl bricht sie |
-| Stille bis zu einem Befehl | `until` | Dasselbe, von Anfang an |
-| Stille nach einer Antwort, etwa „es gehört dir“ | `since` | Die Antwort beginnt die Stille, und kein erlaubter Befehl bricht sie |
-| Die beiden, bis zum Ende des Verlaufs | `for_good`, `onward` | Dasselbe |
-| Spätere Befehle ändern frühere Antworten nie | `earlier` | Nichts: Das gilt für jeden Prozess |
-| Ein Neustart ändert nichts | `resumes` | Nichts: Das gilt für jeden Prozess |
+| Versprechen | Satz | Was du über einen Schritt beweist | Siehe |
+|---|---|---|---|
+| Höchstens *N*-mal | `at_most` | Jede Aktion passt in den Rest von *N* | [`coupon`](../examples/coupon) |
+| Nicht mehr hinaus als herein | `covered` | Aktionen verbrauchen nur, was Befehle eingebracht haben | [`order`](../examples/order) |
+| Dasselbe in jedem Teil des Verlaufs, mit *N* zu Beginn | `kept`, `within` | Dasselbe, und eine Grenze für den möglichen Rest | [`refund`](../examples/refund) |
+| Dasselbe, aber nur was verlangt **und** gewährt wurde, zählt | `settled`, `spent`, `balanced` | Dasselbe, für einen Befehl zusammen mit seiner Antwort | [`stock`](../examples/stock) |
+| Stille nach einem Befehl | `silent` | Der Befehl beginnt die Stille, und kein erlaubter Befehl bricht sie | [`subscription`](../examples/subscription) |
+| Stille bis zu einem Befehl | `until` | Dasselbe, von Anfang an | [`refund`](../examples/refund) |
+| Stille nach einer Antwort, etwa „es gehört dir“ | `since` | Die Antwort beginnt die Stille, und kein erlaubter Befehl bricht sie | [`booking`](../examples/booking) |
+| Stille für immer nach einem Befehl oder einer Antwort | `for_good`, `onward` | Dasselbe | [`agent`](../examples/agent) |
+| Nach einer Antwort bekommt ein späterer Befehl, was versprochen wurde | `calm_since`, `remains` | Dasselbe, und wie dieser Befehl beantwortet wird | [`booking`](../examples/booking) |
+| Spätere Befehle ändern frühere Antworten nie | `earlier` | Nichts: Das gilt für jeden Prozess |  |
+| Ein Neustart ändert nichts | `resumes` | Nichts: Das gilt für jeden Prozess |  |
 
 Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promises.antt). Der Code steht in [`lib.rt`](../vow/src/lib.rt): der Trait `Process`, `run`, das aus einem Verlauf Aktionen macht, und `recover`, das daraus einen Zustand macht.
 
@@ -247,11 +252,11 @@ Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promise
 | Beispiel | Was bewiesen ist |
 |---|---|
 | [`coupon`](../examples/coupon) | Ein Code gibt nicht öfter Rabatt, als sein Limit erlaubt. |
-| [`booking`](../examples/booking) | Immer nur ein Kunde hält es, bis zu der Frist, die ihm genannt wurde. Eine abgelaufene Reservierung lässt sich nicht bestätigen. Gebucht wird einmal, und einmal mehr nach jeder Freigabe. |
-| [`stock`](../examples/stock) | In jedem Teil des Verlaufs wird nicht mehr ausgegeben, als da ist, plus was zurückkommt. |
-| [`approval`](../examples/approval) | Sie läuft nur nach einem Ja, und einmal für jedes. Zwei Klicks auf „Freigeben“ erlauben sie einmal, und nach einem Widerruf läuft nichts. |
-| [`job`](../examples/job) | Immer nur ein Worker hat ihn. Er startet höchstens so oft, wie sein Limit erlaubt, und nie wieder, sobald er erledigt ist. |
-| [`agent`](../examples/agent) | Er gibt nie mehr aus als sein Budget. Jede gefährliche Aktion braucht jedes Mal ihr eigenes Ja. Nach einem Stopp tut er nichts. |
+| [`booking`](../examples/booking) | Immer nur ein Kunde hält es, bis zu der Frist, die ihm genannt wurde, und bis dahin kann er es bestätigen. Ab der Frist geht das nicht mehr, außer er hat um mehr Zeit gebeten. Was bestätigt ist, bekommt niemand sonst, bis der Inhaber es storniert. |
+| [`stock`](../examples/stock) | In jedem Teil des Verlaufs wird nicht mehr ausgegeben, als da ist, plus was zurückkam. Abgelehnte Rückgaben zählen nicht. |
+| [`approval`](../examples/approval) | Jede Frage hat eine Nummer. Die Antwort auf sie erlaubt die Aktion einmal, und ein Widerruf beendet alle Fragen, die davor gestellt wurden. |
+| [`job`](../examples/job) | Er startet so oft, wie das Limit sagt, und einmal mehr für jedes Mal, das ein Mensch erlaubt. Solange ein Versuch läuft, beginnt niemand sonst, bis er als gescheitert gemeldet wird. Sobald ein Worker, der ihn ausführen sollte, sagt, dass er erledigt ist, startet nichts mehr. |
+| [`agent`](../examples/agent) | Was er verlangt und bekommen hat, ergibt zusammen nicht mehr als das Budget. Ein Ja gilt für die Frage, auf die es antwortet, mit dieser Aktion zu diesen Kosten, und einmal. Nach einem Stopp bekommt er nichts. |
 | [`order`](../examples/order) | Tickets werden höchstens einmal gekauft, und jede Erstattung wird höchstens einmal gesendet. Erstattungen übersteigen weder den Preis noch das, was die Bank als bezahlt gemeldet hat, und vor einer Zahlung in richtiger Höhe wird nichts gekauft oder erstattet. Eine Stornierung davor ist endgültig. |
 | [`subscription`](../examples/subscription) | Jeder Zeitraum wird höchstens einmal abgebucht, und keiner zwischen einer Kündigung und der nächsten Fortsetzung. |
 | [`refund`](../examples/refund) | Die Bank wird pro Versuch höchstens einmal beauftragt, und ein neuer Versuch braucht die Bestätigung eines Menschen, dass der letzte kein Geld gesendet hat. Nie wird sie beauftragt, bevor der Ticketanbieter zustimmt. |
@@ -272,52 +277,25 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt und weiß nicht, ob der Auftrag bei der Bank ankam. Der Kern beauftragt die Bank nicht noch einmal, sondern lässt einen Menschen nachsehen.
 
-**Der Kern ist nur so gut wie der Host um ihn herum.** Vier Regeln sorgen dafür, dass die Versprechen auch außerhalb gelten:
+Dein eigener Prozess funktioniert genauso: Bau ihn und schreib `Core("promo").decide("coupon 2", ["use"])`. Die Wörter sind die aus seinem `src/host.rt`.
 
-1. **Speichere den Befehl und hole seine Entscheidung in einer Transaktion, unter einer Sperre.** Sonst lesen zwei Worker denselben Verlauf, und beide senden das Geld.
-2. **Führe nur die Aktion deines eigenen Befehls aus.** Die anderen gehören denen, die sie gespeichert haben.
-3. **Benenne die Quelle jedes eingehenden Befehls**, etwa die ID eines Webhooks, und speichere ihn nur einmal. Dass er schon einmal kam, heißt nicht, dass seine Aktion ausgeführt wurde.
-4. **Plane einen Absturz oder eine Zeitüberschreitung zwischen Entscheiden und Ausführen ein.** Nimmt die Gegenseite einen Idempotenzschlüssel an, führe die Aktion mit demselben Schlüssel noch einmal aus, vor allem Neueren und bevor der Schlüssel abläuft. Wenn nicht, wiederhole sie nie und lass einen Menschen nachsehen.
-
-[`vow_journal.py`](../python/vow_journal.py) erledigt die ersten drei mit SQLite. Das ist ein vollständiger Host für Erstattungen aus [`example_host.py`](../python/example_host.py), das beide Antworten auf die vierte Regel zeigt:
-
-```python
-def refund(journal, ticket, price, provider, bank):
-    """Refunds a ticket, or goes on with a refund that a crash cut short. Any number of workers may call it.
-
-    `provider` has to say yes again about a ticket that it has already taken back.
-    `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
-    """
-    command = "next"
-    while True:
-        effect = journal.tell(ticket, f"external {price}", command).effect
-        if effect[0] == "ask_provider":
-            command = "provider_accepted" if provider(ticket) else "provider_refused"
-        elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
-        elif effect[0] == "go_on":
-            command = "next"
-        else:
-            return effect  # done, refused, or check_by_hand with the number of the try
-```
-
-[`test_hosts.py`](../tests/test_hosts.py) lässt diese Hosts an jeder Stelle abstürzen, lässt zwei Worker gegeneinander laufen und Bank und Shop scheitern. Frühere Fassungen dieser README hatten keine Sperre und sendeten das Geld zweimal. Wer bestätigt, dass kein Geld gesendet wurde, muss sicher sein: Ein langsamer Auftrag an die Bank kann noch laufen.
+**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_journal.py`](../python/vow_journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung und einen Auftrag.
 
 ## Was nicht bewiesen ist
 
-- **Dass etwas Gutes geschieht.** Die Versprechen sagen, was nie geschieht. Ein Programm, das alles ablehnt, würde sie halten. Nur `is` schließt das aus, und es ist so gut wie der Schritt in der Spezifikation. Lies also auch den.
+- **Dass etwas Gutes geschieht.** Fast alle Versprechen sagen, was nie geschieht. Ein Programm, das alles ablehnt, würde diese halten. Meist schließt nur `is` das aus, und es ist so gut wie der Schritt in der Spezifikation. Lies also auch den.
 - **Der Host.** Der Kern entscheidet nur. Die Beispiel-Hosts sind getestet, nicht bewiesen.
 - **Was du nicht versprochen hast.** Mach deinen Code absichtlich kaputt, wie [`test_mutants.py`](../tests/test_mutants.py) es tut, und sieh nach, ob ein Versprechen es bemerkt.
 - **Der Text um den Kern herum.** Für `host.rt` ist Speichersicherheit bewiesen. Dass es das Richtige liest und ausgibt, ist nur getestet.
 - **Rattle.** Du vertraust seinem Frontend, seinem Beweisprüfer und seinem x86-Modell, die [bekannte Lücken haben](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), und hier auch dem vorkompilierten Compiler und den darin mitgelieferten Beweisen der Standardbibliothek.
 
-Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an einen Menschen. Ein Zeitraum, der nach einem späteren eintrifft, wird aufgegeben. Eine verspätete Fortsetzung setzt das Abo fort, wenn ihre Quelle noch nicht bekannt ist. Uhrzeiten sind die, die der Host nennt, und ein Worker, auf den der Host nicht mehr wartet, arbeitet vielleicht noch, wenn der nächste beginnt.
+Die Beispiele sind mit Absicht klein. Uhrzeiten sind die, die der Host nennt. Ein Lager weiß nicht, wer was hat, also prüft dein Host jede Rückgabe. Ein Worker, auf den der Host nicht mehr wartet, arbeitet vielleicht noch, wenn der nächste beginnt. Eine in Teilen bezahlte Bestellung geht an einen Menschen, und ein Abrechnungszeitraum, der nach einem späteren eintrifft, wird aufgegeben.
 
 ## Häufige Fragen
 
 **Kann ich das produktiv einsetzen?** Nicht, um über echtes Geld zu entscheiden. Du kannst es neben deinem eigenen Code laufen lassen, beide vergleichen und Abweichungen protokollieren.
 
-**Ist das eine neue Idee?** Nein. Es ist eine induktive Invariante über einem Zustandsautomaten. So etwas beweist man seit Langem in TLA+, Dafny, Coq und Lean, und die Form eines Prozesses ähnelt dem [Decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) aus dem Event Sourcing. In Rattle beweist [pest](https://github.com/elecnix/pest) „nur einmal gefragt“ für sein eigenes Journal, und [rattle-ledger](https://github.com/asdat/rattle-ledger) prüft Erstattungen mit Z3. `vow` verpackt die Technik so, dass du einen Schritt beweist und ein Programm bekommst.
+**Ist das eine neue Idee?** Nein. Es ist Induktion über einen Zustandsautomaten, wie man sie seit Langem in TLA+, Dafny, Coq und Lean macht, und ein Prozess ähnelt dem [Decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) aus dem Event Sourcing. `vow` verpackt das so, dass du einen Schritt beweist und ein Programm bekommst.
 
 **Warum steht der Schritt zweimal da?** Einmal zum Ausführen und einmal zum Lesen. Der Build beweist, dass beide übereinstimmen, und fängt so Flüchtigkeitsfehler ab. Einen Fehler, der in beiden steckt, findet er nicht. Dafür sind die Versprechen da.
 
@@ -325,15 +303,13 @@ Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an
 
 **Warum nicht einfach Tests?** Mach beides. Auch Zufallstests prüfen nur einige Verläufe. Ein Beweis deckt alle ab, aber nur für das, was du versprochen hast.
 
-**Wie rufe ich meinen eigenen Prozess aus Python auf?** Bau ihn und schreib `Core("promo").decide("coupon 2", ["use"])`. Die Wörter sind die aus seinem `src/host.rt`.
-
 **Ist das schnell?** Ein Aufruf aus Python dauert etwa eine Millisekunde, fast nur für den Programmstart. Jeder Aufruf spielt den ganzen Verlauf erneut ab. Das passt also zu einer Bestellung mit Dutzenden Befehlen, nicht zu einem Protokoll mit Millionen.
 
 **Kann der Zustand eine Liste enthalten?** Noch nicht, denn Zustände und Befehle müssen `Copy` sein. Nimm stattdessen einen Prozess pro Element, wie `refund` pro Ticket.
 
 **Was ist mit macOS, Windows oder ARM?** Das wird hier nicht unterstützt.
 
-**Ein Beweis schlägt fehl, und ich sehe nicht, warum.** Schau zuerst auf die Werte in der Meldung, denn oft sind sie ein echter Fehler. Sind sie unmöglich, fehlt dem Beweis eine Tatsache. Setz sie an die Stelle von `Valid`, wie `Costs` im [Beweis von `refund`](../examples/refund/proofs/Lib.antt). Rattles eigene [Anleitung zum Beweisen](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) ist ein gutes Nachschlagewerk.
+**Ein Beweis schlägt fehl, und ich sehe nicht, warum.** Schau zuerst auf die Werte in der Meldung, denn oft sind sie ein echter Fehler. Sind sie unmöglich, fehlt dem Beweis eine Tatsache über den Zustand. Schreib sie in der Spezifikation in `Valid`, wie [`job`](../examples/job) es mit `job.tries ≤ job.limit` tut. Dann braucht `stays` statt `tt` ein `grind_qf`, und die letzten Beweise brauchen statt ihres `tt` ein `omega`. Rattles eigene [Anleitung zum Beweisen](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) ist ein gutes Nachschlagewerk.
 
 ## Aufbau
 
@@ -341,7 +317,7 @@ Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an
 |---|---|
 | `vow/` | Die Bibliothek: Code, Spezifikationen, Lemmata und Beweise |
 | `examples/`, `template/` | Die Prozesse von oben und der Anfang für deinen |
-| `python/` | Der Client, das Journal und die Beispiel-Hosts |
+| `python/`, `docs/` | Der Client, das Journal, die Beispiel-Hosts und die Regeln für deinen |
 | `tests/` | Zufällige Verläufe gegen einfache Modelle, Abstürze und Wettläufe, eingebaute Fehler |
 | `tools/` | Das Installationsskript, das Vorlagenwerkzeug und ein Build ohne Bazel |
 

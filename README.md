@@ -10,9 +10,9 @@
 
 `vow` is a library for [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose compiler checks proofs about your code. It is for processes where something must never happen twice, too often, too late or without permission: bookings, approvals, jobs, payments, the actions of an AI agent.
 
-- A seat, a table or a lock has **one holder at a time**, and a hold that is over can't be confirmed.
-- A dangerous action runs **only after a yes**, and once for each yes.
-- A job is tried **at most** five times, and never again once it is done.
+- A seat, a table or a username has **one holder at a time**. Who was told "it is yours until eight" can confirm it until eight.
+- A dangerous action runs **only after a yes** to that very question, and once.
+- A job is tried **as often as you allow** and no more, and never again once a worker says that it is done.
 - **No more money** goes back than was paid, however often the bank repeats itself.
 
 You prove that a single step keeps the promise. The library proves that every history of commands keeps it, with repeats, late arrivals and restarts, in any order.
@@ -59,19 +59,23 @@ Look for a sentence with "never" or "at most" in it, about one thing that has a 
 
 | Your case | Start from |
 |---|---|
-| A seat, a table, a hotel room for a night, a time with a doctor, a username, a lock on a file | [`booking`](examples/booking) |
-| Goods in a warehouse, tickets without seats, connections, licences | [`stock`](examples/stock) |
-| A deployment, a payout or a deletion that needs approval, access that can be revoked | [`approval`](examples/approval) |
+| A numbered seat, a table, a hotel room for one night, a fixed time with a doctor, a username | [`booking`](examples/booking) |
+| Goods in a warehouse, connections, licences: many things of one kind | [`stock`](examples/stock) |
+| A deployment, a payout or a deletion that needs a yes each time | [`approval`](examples/approval) |
 | A task in a queue, a webhook to deliver, an email to send, anything with retries | [`job`](examples/job) |
-| What an AI agent or a script may spend and do | [`agent`](examples/agent) |
-| A limit on uses: coupons, login codes, invitations, free trials | [`coupon`](examples/coupon) |
+| A budget and one-time permissions for what an AI agent or a script asks your host to do | [`agent`](examples/agent) |
+| A limit on uses: coupons, invitations, free trials | [`coupon`](examples/coupon) |
 | Something regular that people can stop: billing, newsletters, reminders | [`subscription`](examples/subscription) |
 | Money that comes in and goes back | [`order`](examples/order), [`refund`](examples/refund) |
+| Something that a newer one replaces: a password reset link, a login code | [`subscription`](examples/subscription) |
+| Something that locks itself until a person opens it: too many wrong passwords | [`approval`](examples/approval) |
+
+`tools/new.sh NAME EXAMPLE` starts yours from a copy of any of them.
 
 It doesn't fit everything:
 
-- **"It will happen in the end."** It proves that an email isn't sent twice, and not that it arrives.
-- **Rules about many things at once.** The state can't hold a list yet, so there is one process for each seat, and none for "no more than half of the hall".
+- **"It will happen in the end."** It proves that a job starts no more than five times, and not that it succeeds once.
+- **Rules about many things at once.** The state can't hold a list yet. Four seats together are four bookings, and your host has to drop them all if it can't get each.
 - **Calculations, reports and search.** They have no commands and no promises.
 
 ## Your first process
@@ -216,7 +220,7 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ```text
 [FAILED] promo theorem 4.2s
-23 | limited state command ok = grind_qf
+29 | limited state command ok = grind_qf
       The hypotheses hold, and the goal fails, where it asks for
       `left (step state command).0 + discounts (step state command).1 ≤ left state + 0`,
       at `left (step state command).0` = `1`, `discounts (step state command).1` = `1`,
@@ -227,18 +231,19 @@ It found the case itself: one use is left, a discount is given, and one use is s
 
 ## Promises
 
-| Promise | Theorem | What you prove of one step |
-|---|---|---|
-| At most *N* times | `at_most` | Each effect fits in what is left of *N* |
-| No more out than in | `covered` | Effects spend only what commands have earned |
-| At most *N*, plus what commands allow | `kept` | The same, with something left at the start |
-| The same in any part of the history | `within` | The same, and a limit on what can be left |
-| Silence after a command | `silent` | The command starts the silence, and no allowed command breaks it |
-| Silence until a command | `until` | The same, from the start |
-| Silence after an answer, such as "it is yours" | `since` | The answer starts the silence, and no allowed command breaks it |
-| The same two, to the end of the history | `for_good`, `onward` | The same |
-| Later commands never change earlier answers | `earlier` | Nothing: it holds for every process |
-| A restart changes nothing | `resumes` | Nothing: it holds for every process |
+| Promise | Theorem | What you prove of one step | See |
+|---|---|---|---|
+| At most *N* times | `at_most` | Each effect fits in what is left of *N* | [`coupon`](examples/coupon) |
+| No more out than in | `covered` | Effects spend only what commands have earned | [`order`](examples/order) |
+| The same in any part of the history, with a start of *N* | `kept`, `within` | The same, and a limit on what can be left | [`refund`](examples/refund) |
+| The same, but only what was asked **and** granted counts | `settled`, `spent`, `balanced` | The same, for a command together with its answer | [`stock`](examples/stock) |
+| Silence after a command | `silent` | The command starts the silence, and no allowed command breaks it | [`subscription`](examples/subscription) |
+| Silence until a command | `until` | The same, from the start | [`refund`](examples/refund) |
+| Silence after an answer, such as "it is yours" | `since` | The answer starts the silence, and no allowed command breaks it | [`booking`](examples/booking) |
+| Silence after a command or an answer, for ever | `for_good`, `onward` | The same | [`agent`](examples/agent) |
+| After an answer, a later command gets the answer that was promised | `calm_since`, `remains` | The same, and how that command is answered | [`booking`](examples/booking) |
+| Later commands never change earlier answers | `earlier` | Nothing: it holds for every process |  |
+| A restart changes nothing | `resumes` | Nothing: it holds for every process |  |
 
 They are in [`Promises.antt`](vow/lemmas/Promises.antt), with comments. The code side is in [`lib.rt`](vow/src/lib.rt): the trait `Process`, `run`, which turns a history into effects, and `recover`, which turns it into a state.
 
@@ -247,11 +252,11 @@ They are in [`Promises.antt`](vow/lemmas/Promises.antt), with comments. The code
 | Example | What is proved |
 |---|---|
 | [`coupon`](examples/coupon) | A code gives a discount no more often than its limit allows. |
-| [`booking`](examples/booking) | One customer at a time holds it, until the deadline that they were told. A hold that is over can't be confirmed. It is booked once, and once more for each release. |
-| [`stock`](examples/stock) | In any part of the history no more is given than there is, plus what comes back. |
-| [`approval`](examples/approval) | It runs only after a yes, and once for each. Two clicks on "approve" allow it once, and nothing runs after a revocation. |
-| [`job`](examples/job) | One worker at a time has it. It starts at most as often as its limit, and never again once it is done. |
-| [`agent`](examples/agent) | It never spends more than its budget. Each dangerous action needs its own yes, every time. After a stop it does nothing. |
+| [`booking`](examples/booking) | One customer at a time holds it, until the deadline that they were told, and until then they can confirm it. At the deadline or later they can't, unless they have asked for more time. What is confirmed goes to nobody else until its owner cancels it. |
+| [`stock`](examples/stock) | In any part of the history no more is given than there is, plus what came back. Returns that were refused don't count. |
+| [`approval`](examples/approval) | Each question has a number. The answer to one allows the action once, and a revocation ends every question that was asked before it. |
+| [`job`](examples/job) | It starts as often as the limit says, and once more for each time that a person allows it. While a try runs, nobody else starts until it is said to have failed. Once a worker that was told to run it says that it is done, nothing starts again. |
+| [`agent`](examples/agent) | What it asked for and got adds up to no more than the budget. A yes counts for the question it answers, with that action at that cost, and once. After a stop it gets nothing. |
 | [`order`](examples/order) | Tickets are bought at most once, and each refund is sent at most once. Refunds never exceed the price or what the bank reported as paid, and nothing is bought or returned before a payment of the right amount. A cancellation before that is final. |
 | [`subscription`](examples/subscription) | Each period is charged at most once, and none between a cancellation and the next resume. |
 | [`refund`](examples/refund) | The bank is asked at most once for each try, and a new try needs a person's word that the last one sent no money. It is never asked before the ticket's provider agrees. |
@@ -272,52 +277,25 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 In the second call the host, which is your service, died after `send_back` and doesn't know whether the bank heard it. The core won't ask the bank again. It sends a person to look.
 
-**The core is only as good as the host around it.** Four rules keep the promises true outside it:
+Your own process works the same: build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
 
-1. **Store the command and get its decision in one transaction, under a lock.** Otherwise two workers read the same history, and both send the money.
-2. **Perform only the effect of your own command.** The others belong to whoever stored them.
-3. **Name the source of each incoming command**, such as the id of a webhook, and store it once. That it came before doesn't mean that its effect was performed.
-4. **Plan for a crash or a timeout between deciding and performing.** If the other side takes an idempotency key, perform the effect again under the same key, before anything newer and before the key expires. If it doesn't, never repeat it, and let a person look.
-
-[`vow_journal.py`](python/vow_journal.py) does the first three with SQLite. This is a complete host for refunds, from [`example_host.py`](python/example_host.py), which shows both answers to the fourth:
-
-```python
-def refund(journal, ticket, price, provider, bank):
-    """Refunds a ticket, or goes on with a refund that a crash cut short. Any number of workers may call it.
-
-    `provider` has to say yes again about a ticket that it has already taken back.
-    `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
-    """
-    command = "next"
-    while True:
-        effect = journal.tell(ticket, f"external {price}", command).effect
-        if effect[0] == "ask_provider":
-            command = "provider_accepted" if provider(ticket) else "provider_refused"
-        elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
-        elif effect[0] == "go_on":
-            command = "next"
-        else:
-            return effect  # done, refused, or check_by_hand with the number of the try
-```
-
-[`test_hosts.py`](tests/test_hosts.py) kills these hosts at every point, races two workers and lets the bank and the shop fail. Earlier versions of this README had no lock, and sent the money twice. A person who confirms that no money was sent has to be sure of it: a slow call to the bank may still be under way.
+**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_journal.py`](python/vow_journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order and a job.
 
 ## What isn't proved
 
-- **That anything good happens.** The promises say what never happens. A program that refuses everything would keep them. Only `is` rules that out, and it is as good as the step in the spec, so read that too.
+- **That anything good happens.** Nearly every promise says what never happens. A program that refuses everything would keep those. Mostly only `is` rules that out, and it is as good as the step in the spec, so read that too.
 - **The host.** The core only decides. The example hosts are tested, not proved.
 - **What you didn't promise.** Break your code on purpose, as [`test_mutants.py`](tests/test_mutants.py) does, and see whether a promise notices.
 - **The text around the core.** `host.rt` is proved memory safe. That it reads and prints the right thing is only tested.
 - **Rattle.** You trust its front end, its proof checker and its model of x86, which [have known holes](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), and here also the prebuilt compiler and its recorded proofs of the standard library.
 
-The examples are small on purpose. An order paid in parts goes to a person. A billing period that arrives after a later one is given up. A resume that is delivered late resumes the subscription, unless its source is known. Times are what the host says they are, and a worker that the host has given up on may still be at it while the next one starts.
+The examples are small on purpose. Times are what the host says they are. A stock doesn't know who has what, so your host checks each return. A worker that the host has given up on may still be at it while the next one starts. An order paid in parts goes to a person, and a billing period that arrives after a later one is given up.
 
 ## FAQ
 
 **Can I use it in production?** Not to make decisions about real money. You can run it beside your own code, compare the two, and log where they differ.
 
-**Is this a new idea?** No. It is an inductive invariant over a state machine, which people have long proved in TLA+, Dafny, Coq and Lean, and the shape of a process is close to the [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) of event sourcing. In Rattle, [pest](https://github.com/elecnix/pest) proves "asked once" for its own recovery journal, and [rattle-ledger](https://github.com/asdat/rattle-ledger) checks refunds with Z3. `vow` packages the technique, so that you prove one step and get a program.
+**Is this a new idea?** No. It is induction over a state machine, as people have long done in TLA+, Dafny, Coq and Lean, and a process is close to the [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) of event sourcing. `vow` packages it, so that you prove one step and get a program.
 
 **Why is the step written twice?** Once to run, and once to read. The build proves that they agree, which catches slips. It can't catch a mistake that is in both, and that is what the promises are for.
 
@@ -325,15 +303,13 @@ The examples are small on purpose. An order paid in parts goes to a person. A bi
 
 **Why not just write tests?** Do both. Even random tests check some histories. A proof covers all of them, but only for what you promised.
 
-**How do I call my own process from Python?** Build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
-
 **Is it fast?** A call from Python takes about a millisecond, most of it to start the program. Each call replays the whole history, so this suits an order with dozens of commands and not a log with millions.
 
 **Can the state hold a list?** Not yet, since states and commands have to be `Copy`. Run one process for each item instead, as `refund` does for each ticket.
 
 **What about macOS, Windows or ARM?** They aren't supported here.
 
-**A proof fails, and I don't see why.** Read the values in the message first, since they often are a real bug. If they are impossible, the proof lacks a fact. Put it in place of `Valid`, as `Costs` does in [the proof of `refund`](examples/refund/proofs/Lib.antt). Rattle's own [skill for writing proofs](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) is a good reference.
+**A proof fails, and I don't see why.** Read the values in the message first, since they often are a real bug. If they are impossible, the proof lacks a fact about the state. Write it into `Valid` in the spec, as [`job`](examples/job) does with `job.tries ≤ job.limit`. Then `stays` needs `grind_qf` instead of `tt`, and the last proofs `omega` instead of their `tt`. Rattle's own [skill for writing proofs](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) is a good reference.
 
 ## Layout
 
@@ -341,7 +317,7 @@ The examples are small on purpose. An order paid in parts goes to a person. A bi
 |---|---|
 | `vow/` | The library: code, specs, lemmas and proofs |
 | `examples/`, `template/` | The processes above, and the start of yours |
-| `python/` | The client, the journal and the example hosts |
+| `python/`, `docs/` | The client, the journal and the example hosts, and the rules for yours |
 | `tests/` | Random histories against plain models, crashes and races, and planted bugs |
 | `tools/` | The installer, the template tool, and a build without Bazel |
 

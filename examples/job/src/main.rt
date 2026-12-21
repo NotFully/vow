@@ -1,5 +1,7 @@
 //! One task for many workers: an email to send, a file to convert, a call to retry. One worker at a time has it,
-//! it is tried so often and no more, and once it is finished nobody starts it again.
+//! it is tried so often and no more, and once a worker says that it is done nobody starts it again.
+//!
+//! A worker that dies says nothing. The host has to notice, and to send `Failed` with the number of the try.
 
 #![targets("x86_64-linux")]
 
@@ -11,24 +13,26 @@ use vow::Process;
 pub enum Command {
     /// A worker is free and asks for it.
     Next,
-    /// The try with this number did it.
+    /// The try with this number did it. This counts however late it comes.
     Done(u64),
     /// The try with this number failed, or the host has given up waiting for it.
     Failed(u64),
+    /// It has failed as often as it may, and a person allows one more try after this one.
+    OneMore(u64),
 }
 
 #[derive(Clone, Copy)]
 pub enum Effect {
     /// Do it. This is the try with this number, from 1.
     Run(u64),
-    /// A worker is at it.
-    Busy,
+    /// The try with this number is at it.
+    Busy(u64),
     Finished,
-    /// It failed, and may be tried again.
+    /// It may be tried again.
     Retry,
-    /// It failed as often as it may. A person has to look.
-    GiveUp,
-    /// This was about a try that is over, so it changes nothing.
+    /// It failed as often as it may, and this was the last try. A person has to look.
+    GiveUp(u64),
+    /// This was about a try that never started or is over, so it changes nothing.
     Stale,
 }
 
@@ -51,32 +55,38 @@ impl Process for Job {
             Command::Next => match stage {
                 Stage::Waiting => {
                     if limit <= tries {
-                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp);
+                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp(tries));
                     }
                     (Job { limit, tries: tries + 1, stage: Stage::Running }, Effect::Run(tries + 1))
                 }
-                Stage::Running => (self, Effect::Busy),
+                Stage::Running => (self, Effect::Busy(tries)),
                 Stage::Finished => (self, Effect::Finished),
-                Stage::Failed => (self, Effect::GiveUp),
+                Stage::Failed => (self, Effect::GiveUp(tries)),
             },
-            Command::Done(number) => match stage {
-                Stage::Running => {
-                    if number != tries {
-                        return (self, Effect::Stale);
-                    }
-                    (Job { limit, tries, stage: Stage::Finished }, Effect::Finished)
+            Command::Done(number) => {
+                if number == 0 || tries < number {
+                    return (self, Effect::Stale);
                 }
-                _ => (self, Effect::Stale),
-            },
+                (Job { limit, tries, stage: Stage::Finished }, Effect::Finished)
+            }
             Command::Failed(number) => match stage {
                 Stage::Running => {
                     if number != tries {
                         return (self, Effect::Stale);
                     }
                     if limit <= tries {
-                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp);
+                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp(tries));
                     }
                     (Job { limit, tries, stage: Stage::Waiting }, Effect::Retry)
+                }
+                _ => (self, Effect::Stale),
+            },
+            Command::OneMore(number) => match stage {
+                Stage::Failed => {
+                    if number != tries || tries == u64::MAX {
+                        return (self, Effect::Stale);
+                    }
+                    (Job { limit: tries + 1, tries, stage: Stage::Waiting }, Effect::Retry)
                 }
                 _ => (self, Effect::Stale),
             },
@@ -87,21 +97,25 @@ impl Process for Job {
 #[total]
 pub fn run(limit: u64, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start limit) history.now }
-    ensures limited { specs.total specs.runs result ≤ limit }
+    // It starts as often as the limit says, and once more for each time that a person allowed one more.
+    ensures limited {
+        specs.tally specs.runs history.now result ≤ limit + specs.tally specs.extends history.now result
+    }
     ensures each_try_once { (number : ℕ) → specs.total (specs.runs_try number) result ≤ 1 }
-    // From the start of a try until it is said to be over, nobody else starts.
+    // From the start of a try until it is said to have failed, nobody else starts.
     ensures alone {
         (number : ℕ) (before during after : List types.Command)
         → history.now ≡ before ++ ((types.Command.Next ∷ during) ++ after)
         → specs.total (specs.runs_try number) (specs.part before [ types.Command.Next ] result) ≡ 1
-        → specs.NotOver number during
+        → specs.NotFailed number during
         → specs.total (specs.runs_other number) (specs.part before (types.Command.Next ∷ during) result) ≡ 0
     }
-    // Once a try is accepted as done, nothing starts again.
-    ensures finished {
-        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ (types.Command.Done number ∷ after)
-        → specs.total specs.finishes (specs.part before [ types.Command.Done number ] result) ≡ 1
-        → specs.total specs.runs (drop (length before) result) ≡ 0
+    // Once a worker that was told to run it says that it is done, nothing starts again, whatever came between.
+    ensures done {
+        (number : ℕ) (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Next ∷ during) ++ (types.Command.Done number ∷ after))
+        → specs.total (specs.runs_try number) (specs.part before [ types.Command.Next ] result) ≡ 1
+        → specs.total specs.starts (specs.rest before (types.Command.Next ∷ during) result) ≡ 0
     }
 {
     vow::run(Job { limit, tries: 0, stage: Stage::Waiting }, history)

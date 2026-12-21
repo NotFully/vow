@@ -8,6 +8,13 @@ abbrev pub total : {A : Type 0} → (A → ℕ) → List A → ℕ
 total _ [] = 0
 total count (first ∷ rest) = count first + total count rest
 
+-- The same over commands together with their answers. What counts is that this was asked and that was answered, so
+-- a command that was refused earns nothing, and a program can't make up its own income.
+abbrev pub tally : {C E : Type 0} → (C → E → ℕ) → List C → List E → ℕ
+tally _ [] _ = 0
+tally _ (_ ∷ _) [] = 0
+tally count (command ∷ commands) (effect ∷ effects) = count command effect + tally count commands effects
+
 -- Every command of a list is of some kind, such as "not a resume".
 abbrev pub Every : {C : Type 0} → (C → Type 0) → List C → Type 0
 Every _ [] = ⊤
@@ -21,6 +28,10 @@ always (_ ∷ rest) = (tt, always rest)
 -- The part of the answer that belongs to `segment`, in a history that has `before` in front of it.
 abbrev pub part : {C E : Type 0} → (before segment : List C) → List E → List E
 part before segment out = take (length segment) (drop (length before) out)
+
+-- The answers from the first command after `before` and `middle` on.
+abbrev pub rest : {C E : Type 0} → (before middle : List C) → List E → List E
+rest before middle out = drop (length middle) (drop (length before) out)
 
 -- ## Splitting a history
 
@@ -44,6 +55,14 @@ pub segment : {S C E : Type 0} (step : S → C → S × E) (state : S) (before d
 segment step state before during after =
     ap (take (length during)) (later step state before (during ++ after))
     ∙ earlier step (replay step state before) during after
+
+-- What is answered after two parts starts from the state that they lead to.
+pub remains : {S C E : Type 0} (step : S → C → S × E) (state : S) (before middle after : List C)
+    → rest before middle (effects step state (before ++ (middle ++ after)))
+      ≡ effects step (replay step (replay step state before) middle) after
+remains step state before middle after =
+    ap (drop (length middle)) (later step state before (middle ++ after))
+    ∙ later step (replay step state before) middle after
 
 -- So a restart loses nothing: going on from the recovered state is going on.
 pub resumes : {S C E : Type 0} (step : S → C → S × E) (state : S) (before after : List C)
@@ -109,6 +128,48 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
       let fine = replay_valid stays state before ok in
       omega (ap (total spends) (segment step state before during after), bounded here fine,
         kept left spends earns stays affords here during fine)
+
+  -- The same for what was asked and answered together.
+  abbrev pub Settles : (left : S → ℕ) (spends earns : C → E → ℕ) → Type 0
+  Settles left spends earns =
+      (state : S) (command : C) → valid state
+      → left (step state command).0 + spends command (step state command).1
+          ≤ left state + earns command (step state command).1
+
+  pub settled : (left : S → ℕ) (spends earns : C → E → ℕ) → Stays → Settles left spends earns
+      → (state : S) (history : List C) → valid state
+      → tally spends history (effects step state history) ≤ left state + tally earns history (effects step state history)
+  settled left spends earns stays settles state [] ok = omega
+  settled left spends earns stays settles state (command ∷ rest) ok =
+      let now = settles state command ok in
+      let then = settled left spends earns stays settles (step state command).0 rest (stays state command ok) in
+      omega (now, then)
+
+  -- "At most `limit`" for what was asked and answered together: nothing earns.
+  pub spent : (left : S → ℕ) (spends : C → E → ℕ) → Stays → Settles left spends (λ _ _. 0)
+      → (state : S) (history : List C) → valid state → (limit : ℕ) → left state ≤ limit
+      → tally spends history (effects step state history) ≤ limit
+  spent left spends stays settles state history ok limit enough =
+      omega (settled left spends (λ _ _. 0) stays settles state history ok,
+        nothing history (effects step state history), enough)
+    where
+      nothing : (commands : List C) (out : List E) → tally (λ _ _. 0) commands out ≡ 0
+      nothing [] _ = refl
+      nothing (_ ∷ _) [] = refl
+      nothing (_ ∷ commands) (_ ∷ out) = omega (nothing commands out)
+
+  -- In any part of a history no more goes out than `limit` and what came in within that part.
+  pub balanced : (left : S → ℕ) (spends earns : C → E → ℕ) → Stays → Settles left spends earns
+      → (limit : ℕ) → ((state : S) → valid state → left state ≤ limit)
+      → (state : S) (before during after : List C) → valid state
+      → tally spends during (part before during (effects step state (before ++ (during ++ after))))
+          ≤ limit + tally earns during (part before during (effects step state (before ++ (during ++ after))))
+  balanced left spends earns stays settles limit bounded state before during after ok =
+      let here = replay step state before in
+      let fine = replay_valid stays state before ok in
+      let same = segment step state before during after in
+      omega (ap (tally spends during) same, ap (tally earns during) same, bounded here fine,
+        settled left spends earns stays settles here during fine)
 
   -- ## Silence
   -- While a state is `quiet` and only `allowed` commands come, some effect doesn't.
@@ -200,3 +261,17 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
     calm_after stays hushed state (command ∷ rest) ok calm every =
         calm_after stays hushed (step state command).0 rest (stays state command ok)
           (hushed state command ok calm every.0).0 every.1
+
+    -- After an answer and only allowed commands, the state is still quiet. With `remains`, this says how the next
+    -- command is answered.
+    pub calm_since : Stays → (grants : E → ℕ) (command : C) → Opens grants command → Hushed
+        → (state : S) (before during after : List C) → valid state
+        → total grants (part before [ command ] (effects step state (before ++ ((command ∷ during) ++ after)))) ≡ 1
+        → Every allowed during
+        → quiet (replay step (replay step state before) (command ∷ during))
+    calm_since stays grants command opens hushed state before during after ok granted every =
+        let here = replay step state before in
+        let fine = replay_valid stays state before ok in
+        let answer : grants (step here command).1 ≡ 1 =
+            omega (ap (total grants) (segment step state before [ command ] (during ++ after)), granted) in
+        calm_after stays hushed (step here command).0 during (stays here command fine) (opens here fine answer).0 every

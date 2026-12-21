@@ -1,4 +1,5 @@
-//! So many things of one kind: goods in a warehouse, tickets without seats, connections, licences.
+//! So many things of one kind: goods in a warehouse, connections, licences. It counts them, and doesn't know who has
+//! which, so the host checks that a return belongs to something that was taken.
 
 #![targets("x86_64-linux")]
 
@@ -57,10 +58,12 @@ impl Process for Stock {
 #[total]
 pub fn supply(capacity: u64, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start capacity) history.now }
-    // In any part of the history no more is given than there is, plus what comes back in that part.
+    // In any part of the history no more is given than there is, plus what came back in that part. A return that was
+    // refused doesn't count, and nor does an answer that nobody asked for.
     ensures enough {
         (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
-        → specs.total specs.given (specs.part before during result) ≤ capacity + specs.total specs.returns during
+        → specs.tally specs.takes during (specs.part before during result)
+            ≤ capacity + specs.tally specs.returns during (specs.part before during result)
     }
 {
     vow::run(Stock { capacity, left: capacity }, history)

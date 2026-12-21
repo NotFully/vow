@@ -10,9 +10,9 @@
 
 `vow` es una biblioteca para [Rattle](https://github.com/anthropics/rattle), el lenguaje de Anthropic parecido a Rust cuyo compilador comprueba demostraciones sobre tu código. Sirve para procesos en los que algo no debe ocurrir nunca dos veces, demasiado a menudo, demasiado tarde o sin permiso: reservas, aprobaciones, tareas, pagos, las acciones de un agente de IA.
 
-- Un asiento, una mesa o un bloqueo tiene **un solo titular a la vez**, y una reserva vencida no se puede confirmar.
-- Una acción peligrosa se ejecuta **solo después de un sí**, y una vez por cada sí.
-- Una tarea se intenta **como máximo** cinco veces, y nunca más una vez hecha.
+- Un asiento, una mesa o un nombre de usuario tiene **un solo titular a la vez**. A quien se le dijo «es tuyo hasta las ocho» puede confirmarlo hasta las ocho.
+- Una acción peligrosa se ejecuta **solo después de un sí** a esa misma pregunta, y una vez.
+- Una tarea se intenta **tantas veces como permitas** y no más, y nunca de nuevo cuando un worker dice que está hecha.
 - **No se devuelve más dinero** del que se pagó, por mucho que el banco repita su aviso.
 
 Tú demuestras que un solo paso cumple la promesa. La biblioteca demuestra que la cumple cualquier historial de comandos, con repeticiones, retrasos y reinicios, en cualquier orden.
@@ -59,19 +59,23 @@ Busca una frase con «nunca» o «como máximo» sobre una sola cosa que tenga v
 
 | Tu caso | Empieza por |
 |---|---|
-| Un asiento, una mesa, una habitación de hotel para una noche, una cita con el médico, un nombre de usuario, un bloqueo de archivo | [`booking`](../examples/booking) |
-| Mercancía de un almacén, entradas sin asiento, conexiones, licencias | [`stock`](../examples/stock) |
-| Un despliegue, un pago o un borrado que necesita aprobación, un acceso que se puede revocar | [`approval`](../examples/approval) |
+| Un asiento numerado, una mesa, una habitación de hotel para una noche, una cita con el médico a hora fija, un nombre de usuario | [`booking`](../examples/booking) |
+| Mercancía de un almacén, conexiones, licencias: muchas cosas iguales | [`stock`](../examples/stock) |
+| Un despliegue, un pago o un borrado que necesita un sí cada vez | [`approval`](../examples/approval) |
 | Una tarea en una cola, un webhook por entregar, un correo por enviar, cualquier cosa con reintentos | [`job`](../examples/job) |
-| Lo que un agente de IA o un script puede gastar y hacer | [`agent`](../examples/agent) |
-| Un límite de usos: cupones, códigos de acceso, invitaciones, pruebas gratuitas | [`coupon`](../examples/coupon) |
+| Un presupuesto y permisos de un solo uso para lo que un agente de IA o un script pide a tu host | [`agent`](../examples/agent) |
+| Un límite de usos: cupones, invitaciones, pruebas gratuitas | [`coupon`](../examples/coupon) |
 | Algo periódico que la gente puede detener: cobros, boletines, recordatorios | [`subscription`](../examples/subscription) |
 | Dinero que entra y se devuelve | [`order`](../examples/order), [`refund`](../examples/refund) |
+| Algo que otro más nuevo sustituye: un enlace para restablecer la contraseña, un código de acceso | [`subscription`](../examples/subscription) |
+| Algo que se bloquea solo hasta que una persona lo abre: demasiadas contraseñas erróneas | [`approval`](../examples/approval) |
+
+`tools/new.sh NOMBRE EJEMPLO` empieza el tuyo a partir de una copia de cualquiera de ellos.
 
 No sirve para todo:
 
-- **«Al final ocurrirá.»** Demuestra que un correo no se envía dos veces, no que llegue.
-- **Reglas sobre muchas cosas a la vez.** El estado todavía no puede contener una lista, así que hay un proceso por asiento y ninguno para «no más de media sala».
+- **«Al final ocurrirá.»** Demuestra que una tarea no empieza más de cinco veces, no que alguna vez salga bien.
+- **Reglas sobre muchas cosas a la vez.** El estado todavía no puede contener una lista. Cuatro asientos juntos son cuatro reservas, y tu host tiene que soltarlas todas si no consigue cada una.
 - **Cálculos, informes y búsquedas.** No tienen comandos ni promesas.
 
 ## Tu primer proceso
@@ -216,7 +220,7 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ```text
 [FAILED] promo theorem 4.2s
-23 | limited state command ok = grind_qf
+29 | limited state command ok = grind_qf
       The hypotheses hold, and the goal fails, where it asks for
       `left (step state command).0 + discounts (step state command).1 ≤ left state + 0`,
       at `left (step state command).0` = `1`, `discounts (step state command).1` = `1`,
@@ -227,18 +231,19 @@ Encontró el caso por sí solo: queda un uso, se da un descuento y sigue quedand
 
 ## Promesas
 
-| Promesa | Teorema | Qué demuestras de un paso |
-|---|---|---|
-| Como máximo *N* veces | `at_most` | Cada efecto cabe en lo que queda de *N* |
-| No sale más de lo que entra | `covered` | Los efectos solo gastan lo que aportaron los comandos |
-| Como máximo *N*, más lo que permitan los comandos | `kept` | Lo mismo, pero con algo disponible desde el principio |
-| Lo mismo en cualquier parte del historial | `within` | Lo mismo, y un límite a lo que puede quedar |
-| Silencio después de un comando | `silent` | El comando inicia el silencio y ningún comando permitido lo rompe |
-| Silencio hasta un comando | `until` | Lo mismo, desde el principio |
-| Silencio después de una respuesta, como «es tuyo» | `since` | La respuesta inicia el silencio y ningún comando permitido lo rompe |
-| Los dos anteriores, hasta el final del historial | `for_good`, `onward` | Lo mismo |
-| Los comandos posteriores nunca cambian las respuestas anteriores | `earlier` | Nada: se cumple en todo proceso |
-| Un reinicio no cambia nada | `resumes` | Nada: se cumple en todo proceso |
+| Promesa | Teorema | Qué demuestras de un paso | Ver |
+|---|---|---|---|
+| Como máximo *N* veces | `at_most` | Cada efecto cabe en lo que queda de *N* | [`coupon`](../examples/coupon) |
+| No sale más de lo que entra | `covered` | Los efectos solo gastan lo que aportaron los comandos | [`order`](../examples/order) |
+| Lo mismo en cualquier parte del historial, con *N* al principio | `kept`, `within` | Lo mismo, y un límite a lo que puede quedar | [`refund`](../examples/refund) |
+| Lo mismo, pero solo cuenta lo que se pidió **y** se concedió | `settled`, `spent`, `balanced` | Lo mismo, para un comando junto con su respuesta | [`stock`](../examples/stock) |
+| Silencio después de un comando | `silent` | El comando inicia el silencio y ningún comando permitido lo rompe | [`subscription`](../examples/subscription) |
+| Silencio hasta un comando | `until` | Lo mismo, desde el principio | [`refund`](../examples/refund) |
+| Silencio después de una respuesta, como «es tuyo» | `since` | La respuesta inicia el silencio y ningún comando permitido lo rompe | [`booking`](../examples/booking) |
+| Silencio para siempre después de un comando o una respuesta | `for_good`, `onward` | Lo mismo | [`agent`](../examples/agent) |
+| Tras una respuesta, un comando posterior recibe lo que se prometió | `calm_since`, `remains` | Lo mismo, y cómo se responde a ese comando | [`booking`](../examples/booking) |
+| Los comandos posteriores nunca cambian las respuestas anteriores | `earlier` | Nada: se cumple en todo proceso |  |
+| Un reinicio no cambia nada | `resumes` | Nada: se cumple en todo proceso |  |
 
 Están en [`Promises.antt`](../vow/lemmas/Promises.antt), con comentarios en inglés. El código está en [`lib.rt`](../vow/src/lib.rt): el trait `Process`, `run`, que convierte un historial en efectos, y `recover`, que lo convierte en un estado.
 
@@ -247,11 +252,11 @@ Están en [`Promises.antt`](../vow/lemmas/Promises.antt), con comentarios en ing
 | Ejemplo | Qué está demostrado |
 |---|---|
 | [`coupon`](../examples/coupon) | Un código no da descuento más veces de las que permite su límite. |
-| [`booking`](../examples/booking) | Lo tiene un solo cliente a la vez, hasta el plazo que se le comunicó. Una reserva vencida no se puede confirmar. Se reserva una vez, y una más por cada liberación. |
-| [`stock`](../examples/stock) | En cualquier parte del historial no se entrega más de lo que hay, más lo que se devuelve. |
-| [`approval`](../examples/approval) | Solo se ejecuta después de un sí, y una vez por cada uno. Dos clics en «aprobar» la permiten una vez, y nada se ejecuta tras una revocación. |
-| [`job`](../examples/job) | La tiene un solo proceso a la vez. Empieza como máximo tantas veces como permite su límite, y nunca más una vez hecha. |
-| [`agent`](../examples/agent) | Nunca gasta más que su presupuesto. Cada acción peligrosa necesita su propio sí, cada vez. Después de una parada no hace nada. |
+| [`booking`](../examples/booking) | Lo tiene un solo cliente a la vez, hasta el plazo que se le comunicó, y hasta entonces puede confirmarlo. A partir de ese momento ya no, salvo que haya pedido más tiempo. Lo confirmado no pasa a nadie más hasta que su dueño lo cancela. |
+| [`stock`](../examples/stock) | En cualquier parte del historial no se entrega más de lo que hay, más lo que se devolvió. Las devoluciones rechazadas no cuentan. |
+| [`approval`](../examples/approval) | Cada pregunta tiene un número. La respuesta a una permite la acción una vez, y una revocación cierra todas las preguntas anteriores. |
+| [`job`](../examples/job) | Empieza tantas veces como dice el límite, y una más por cada vez que una persona lo permite. Mientras un intento está en marcha, nadie más empieza hasta que se diga que ha fallado. Cuando un worker al que se le encargó dice que está hecha, no vuelve a empezar. |
+| [`agent`](../examples/agent) | Lo que pidió y obtuvo no suma más que el presupuesto. Un sí vale para la pregunta a la que responde, con esa acción y ese coste, y una sola vez. Después de una parada no obtiene nada. |
 | [`order`](../examples/order) | Las entradas se compran como máximo una vez y cada reembolso se envía como máximo una vez. Los reembolsos nunca superan el precio ni lo que el banco comunicó como pagado, y no se compra ni se devuelve nada antes de un pago por el importe correcto. Una cancelación anterior a ese pago es definitiva. |
 | [`subscription`](../examples/subscription) | Cada periodo se cobra como máximo una vez, y ninguno entre una cancelación y la siguiente reanudación. |
 | [`refund`](../examples/refund) | Al banco se le pide el dinero como máximo una vez por intento, y un intento nuevo necesita que una persona confirme que el anterior no envió dinero. Nunca se le pide antes de que acepte el proveedor de la entrada. |
@@ -272,52 +277,25 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 En la segunda llamada, el host, que es tu servicio, se cayó después de `send_back` y no sabe si el banco recibió la petición. El núcleo no vuelve a pedírselo al banco: hace que lo revise una persona.
 
-**El núcleo solo es tan bueno como el host que lo rodea.** Cuatro reglas mantienen las promesas también fuera de él:
+Tu propio proceso funciona igual: compílalo y escribe `Core("promo").decide("coupon 2", ["use"])`. Las palabras son las de su `src/host.rt`.
 
-1. **Guarda el comando y obtén su decisión en una sola transacción, con un bloqueo.** Si no, dos procesos leen el mismo historial y ambos envían el dinero.
-2. **Ejecuta solo el efecto de tu propio comando.** Los demás pertenecen a quien los guardó.
-3. **Indica el origen de cada comando que llega**, como el id de un webhook, y guárdalo una sola vez. Que ya hubiera llegado no significa que su efecto se ejecutara.
-4. **Prevé una caída o un tiempo de espera agotado entre decidir y ejecutar.** Si la otra parte acepta una clave de idempotencia, ejecuta el efecto otra vez con la misma clave, antes que cualquier otro más reciente y antes de que la clave caduque. Si no, no lo repitas nunca y deja que lo revise una persona.
-
-[`vow_journal.py`](../python/vow_journal.py) se ocupa de las tres primeras con SQLite. Este es un host completo para reembolsos, tomado de [`example_host.py`](../python/example_host.py), que muestra las dos respuestas a la cuarta:
-
-```python
-def refund(journal, ticket, price, provider, bank):
-    """Refunds a ticket, or goes on with a refund that a crash cut short. Any number of workers may call it.
-
-    `provider` has to say yes again about a ticket that it has already taken back.
-    `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
-    """
-    command = "next"
-    while True:
-        effect = journal.tell(ticket, f"external {price}", command).effect
-        if effect[0] == "ask_provider":
-            command = "provider_accepted" if provider(ticket) else "provider_refused"
-        elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
-        elif effect[0] == "go_on":
-            command = "next"
-        else:
-            return effect  # done, refused, or check_by_hand with the number of the try
-```
-
-[`test_hosts.py`](../tests/test_hosts.py) hace caer estos hosts en cada punto, enfrenta a dos procesos y hace fallar al banco y a la tienda. Las versiones anteriores de este README no tenían bloqueo y enviaban el dinero dos veces. Quien confirma que no se envió dinero tiene que estar seguro: una petición lenta al banco puede seguir en curso.
+**El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido y una tarea.
 
 ## Qué no está demostrado
 
-- **Que ocurra algo bueno.** Las promesas dicen lo que nunca ocurre. Un programa que lo rechazara todo las cumpliría. Solo `is` lo descarta, y vale lo que valga el paso de la especificación, así que léelo también.
+- **Que ocurra algo bueno.** Casi todas las promesas dicen lo que nunca ocurre. Un programa que lo rechazara todo cumpliría esas. En general solo `is` lo descarta, y vale lo que valga el paso de la especificación, así que léelo también.
 - **El host.** El núcleo solo decide. Los hosts de ejemplo están probados con tests, no demostrados.
 - **Lo que no prometiste.** Rompe tu código a propósito, como hace [`test_mutants.py`](../tests/test_mutants.py), y mira si alguna promesa lo nota.
 - **El texto alrededor del núcleo.** De `host.rt` se demuestra que es seguro en memoria. Que lea e imprima lo correcto solo está comprobado con pruebas.
 - **Rattle.** Confías en su front end, en su verificador y en su modelo de x86, que [tienen fallos conocidos](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), y aquí también en el compilador precompilado y en las demostraciones de la biblioteca estándar que trae registradas.
 
-Los ejemplos son pequeños a propósito. Un pedido pagado por partes pasa a una persona. Un periodo que llega después de otro posterior se da por perdido. Una reanudación que llega tarde reanuda la suscripción, salvo que su origen ya se conozca. Las horas son las que indica el host, y un proceso al que el host ha dejado de esperar puede seguir trabajando cuando empieza el siguiente.
+Los ejemplos son pequeños a propósito. Las horas son las que indica el host. Unas existencias no saben quién tiene qué, así que tu host comprueba cada devolución. Un worker al que el host ha dejado de esperar puede seguir trabajando cuando empieza el siguiente. Un pedido pagado por partes pasa a una persona, y un periodo de cobro que llega después de otro posterior se da por perdido.
 
 ## Preguntas frecuentes
 
 **¿Puedo usarlo en producción?** No para decidir sobre dinero real. Puedes ejecutarlo junto a tu propio código, comparar ambos y registrar las diferencias.
 
-**¿Es una idea nueva?** No. Es un invariante inductivo sobre una máquina de estados, algo que se demuestra desde hace mucho en TLA+, Dafny, Coq y Lean, y la forma de un proceso se parece al [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) de event sourcing. En Rattle, [pest](https://github.com/elecnix/pest) demuestra «preguntado una sola vez» para su propio diario de recuperación, y [rattle-ledger](https://github.com/asdat/rattle-ledger) comprueba reembolsos con Z3. `vow` empaqueta la técnica para que demuestres un paso y obtengas un programa.
+**¿Es una idea nueva?** No. Es inducción sobre una máquina de estados, como se hace desde hace mucho en TLA+, Dafny, Coq y Lean, y un proceso se parece al [decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) de event sourcing. `vow` lo empaqueta para que demuestres un paso y obtengas un programa.
 
 **¿Por qué se escribe el paso dos veces?** Una para ejecutarlo y otra para leerlo. La compilación demuestra que coinciden, y así detecta descuidos. No puede detectar un error que esté en ambos, y para eso están las promesas.
 
@@ -325,15 +303,13 @@ Los ejemplos son pequeños a propósito. Un pedido pagado por partes pasa a una 
 
 **¿Por qué no escribir solo pruebas?** Haz ambas cosas. Incluso las pruebas aleatorias comprueban solo algunos historiales. Una demostración los cubre todos, pero solo en lo que prometiste.
 
-**¿Cómo llamo a mi propio proceso desde Python?** Compílalo y escribe `Core("promo").decide("coupon 2", ["use"])`. Las palabras son las de su `src/host.rt`.
-
 **¿Es rápido?** Una llamada desde Python tarda alrededor de un milisegundo, casi todo para arrancar el programa. Cada llamada repite todo el historial, así que sirve para un pedido con decenas de comandos y no para un registro con millones.
 
 **¿Puede el estado contener una lista?** Todavía no, porque los estados y los comandos tienen que ser `Copy`. Usa un proceso por elemento, como hace `refund` con cada entrada.
 
 **¿Y macOS, Windows o ARM?** Aquí no están soportados.
 
-**Una demostración falla y no veo por qué.** Mira primero los valores del mensaje, porque a menudo son un error real. Si son imposibles, a la demostración le falta un hecho. Ponlo en lugar de `Valid`, como `Costs` en [la demostración de `refund`](../examples/refund/proofs/Lib.antt). La [guía de Rattle para escribir demostraciones](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) es una buena referencia.
+**Una demostración falla y no veo por qué.** Mira primero los valores del mensaje, porque a menudo son un error real. Si son imposibles, a la demostración le falta un hecho sobre el estado. Escríbelo en `Valid`, en la especificación, como hace [`job`](../examples/job) con `job.tries ≤ job.limit`. Entonces `stays` necesita `grind_qf` en lugar de `tt`, y las últimas demostraciones `omega` en lugar de su `tt`. La [guía de Rattle para escribir demostraciones](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) es una buena referencia.
 
 ## Estructura
 
@@ -341,7 +317,7 @@ Los ejemplos son pequeños a propósito. Un pedido pagado por partes pasa a una 
 |---|---|
 | `vow/` | La biblioteca: código, especificaciones, lemas y demostraciones |
 | `examples/`, `template/` | Los procesos anteriores y el comienzo del tuyo |
-| `python/` | El cliente, el diario y los hosts de ejemplo |
+| `python/`, `docs/` | El cliente, el diario y los hosts de ejemplo, y las reglas para el tuyo |
 | `tests/` | Historiales aleatorios frente a modelos sencillos, caídas y carreras, y errores introducidos a propósito |
 | `tools/` | El instalador, la herramienta de plantillas y una compilación sin Bazel |
 

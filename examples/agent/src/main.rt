@@ -1,5 +1,8 @@
-//! A guard between an AI agent, or any script, and what it can do. It has a budget, dangerous actions need a yes
-//! from a person each time, and a stop is final.
+//! A guard between an AI agent, or any script, and what its host does for it. It keeps to a budget, asks a person
+//! about each dangerous action, and a stop is final.
+//!
+//! It knows only what the host reports. The host measures the costs, decides what is dangerous, numbers the actions,
+//! and lets only people send `Confirm` and `Stop`. An agent that can write commands itself is not guarded at all.
 
 #![targets("x86_64-linux")]
 
@@ -9,28 +12,45 @@ use vow::Process;
 
 #[derive(Clone, Copy)]
 pub enum Command {
-    /// It wants to do something harmless at this cost: tokens, money, requests.
+    /// The agent wants to do something harmless at this cost: tokens, money, requests.
     Spend(u64),
-    /// It wants to do this dangerous action. The host numbers them, by their full text and arguments.
-    Act(u64),
-    /// A person allows this action, once. Only the last yes counts.
+    /// The agent wants to do this dangerous action, at this cost. The host keeps a table of actions with their full text
+    /// and arguments, and this is the number in it.
+    Act(u64, u64),
+    /// A person says yes to the question with this number.
     Confirm(u64),
     Stop,
 }
 
 #[derive(Clone, Copy)]
 pub enum Effect {
-    Allow(u64),
-    /// Do this action, now and once.
-    Perform(u64),
-    AskPerson(u64),
+    Allow,
+    /// The number of the question, from 1, the action and its cost. Show a person all of it.
+    AskPerson(u64, u64, u64),
     Confirmed(u64),
+    /// This isn't the open question.
+    Stale,
+    /// Do this now, and once: the answer to this question allowed this action at this cost.
+    Perform(u64, u64, u64),
     OverBudget,
     Stopped,
+    /// The numbers have run out.
+    Refused,
 }
 
 #[derive(Clone, Copy)]
-pub struct Guard { left: u64, stopped: bool, confirmed: bool, action: u64 }
+pub enum Stage { Idle, Asked, Confirmed }
+
+#[derive(Clone, Copy)]
+pub struct Guard {
+    left: u64,
+    stopped: bool,
+    /// The number of the last question, and what it was about.
+    number: u64,
+    stage: Stage,
+    action: u64,
+    cost: u64,
+}
 
 impl Process for Guard {
     type Command = Command;
@@ -40,27 +60,50 @@ impl Process for Guard {
 
     #[total]
     fn apply(self, command: Command) -> (Guard, Effect) {
-        let Guard { left, stopped, confirmed, action } = self;
+        let Guard { left, stopped, number, stage, action, cost } = self;
         if stopped {
             return (self, Effect::Stopped);
         }
         match command {
-            Command::Spend(cost) => {
-                if left < cost {
+            Command::Spend(price) => {
+                if left < price {
                     return (self, Effect::OverBudget);
                 }
-                (Guard { left: left - cost, stopped, confirmed, action }, Effect::Allow(cost))
+                (Guard { left: left - price, stopped, number, stage, action, cost }, Effect::Allow)
             }
-            Command::Act(wanted) => {
-                if !confirmed || wanted != action {
-                    return (self, Effect::AskPerson(wanted));
+            Command::Act(wanted, price) => {
+                if left < price {
+                    return (self, Effect::OverBudget);
                 }
-                (Guard { left, stopped, confirmed: false, action }, Effect::Perform(wanted))
+                if wanted == action && price == cost {
+                    match stage {
+                        Stage::Confirmed => {
+                            let after = Guard { left: left - price, stopped, number, stage: Stage::Idle, action, cost };
+                            return (after, Effect::Perform(number, action, cost));
+                        }
+                        Stage::Asked => return (self, Effect::AskPerson(number, action, cost)),
+                        Stage::Idle => {}
+                    }
+                }
+                if number == u64::MAX {
+                    return (self, Effect::Refused);
+                }
+                // A new question takes the place of the open one, and of its yes.
+                let next = number + 1;
+                let asked = Guard { left, stopped, number: next, stage: Stage::Asked, action: wanted, cost: price };
+                (asked, Effect::AskPerson(next, wanted, price))
             }
-            Command::Confirm(allowed) => {
-                (Guard { left, stopped, confirmed: true, action: allowed }, Effect::Confirmed(allowed))
-            }
-            Command::Stop => (Guard { left, stopped: true, confirmed, action }, Effect::Stopped),
+            Command::Confirm(question) => match stage {
+                Stage::Idle => (self, Effect::Stale),
+                _ => {
+                    if question != number {
+                        return (self, Effect::Stale);
+                    }
+                    let yes = Guard { left, stopped, number, stage: Stage::Confirmed, action, cost };
+                    (yes, Effect::Confirmed(number))
+                }
+            },
+            Command::Stop => (Guard { left, stopped: true, number, stage, action, cost }, Effect::Stopped),
         }
     }
 }
@@ -68,21 +111,26 @@ impl Process for Guard {
 #[total]
 pub fn guard(budget: u64, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start budget) history.now }
-    ensures within_budget { specs.total specs.allowed result ≤ budget }
-    // Each yes allows its own action, once.
-    ensures confirmed {
-        (action : ℕ) → specs.total (specs.performs action) result ≤ specs.total (specs.confirms action) history.now
+    // What was asked for and allowed adds up to no more than the budget.
+    ensures within_budget { specs.tally specs.costs history.now result ≤ budget }
+    ensures once { (number : ℕ) → specs.total (specs.performs number) result ≤ 1 }
+    ensures needs_yes {
+        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
+        → specs.NotConfirmed number before → specs.total (specs.performs number) (take (length before) result) ≡ 0
     }
-    ensures asked_first {
-        (action : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
-        → specs.NotConfirmed action before → specs.total (specs.performs action) (take (length before) result) ≡ 0
+    // What a person was asked about is what is done, at that cost, and nothing else.
+    ensures as_asked {
+        (number action cost wanted price : ℕ) (before after : List types.Command)
+        → history.now ≡ before ++ (types.Command.Act wanted price ∷ after)
+        → specs.total (specs.asks number action cost) (specs.part before [ types.Command.Act wanted price ] result) ≡ 1
+        → specs.total (specs.performs_other number action cost) (drop (length before) result) ≡ 0
     }
     ensures stopped {
         (before after : List types.Command) → history.now ≡ before ++ (types.Command.Stop ∷ after)
         → specs.total specs.does (drop (length before) result) ≡ 0
     }
 {
-    vow::run(Guard { left: budget, stopped: false, confirmed: false, action: 0 }, history)
+    vow::run(Guard { left: budget, stopped: false, number: 0, stage: Stage::Idle, action: 0, cost: 0 }, history)
 }
 
 #[unconfined]

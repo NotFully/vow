@@ -11,6 +11,7 @@ class CoreError(Exception):
 
 class Core:
     def __init__(self, name, folder=BIN):
+        self.name = name
         self.binary = pathlib.Path(folder) / name
 
     def decide_many(self, histories, timeout=30):
@@ -25,7 +26,7 @@ class Core:
         except (OSError, subprocess.TimeoutExpired) as error:
             raise CoreError(f"{self.binary} didn't run: {error}") from error
         if done.returncode:
-            raise CoreError(f"{self.binary.name} refused its input (status {done.returncode})")
+            raise CoreError(f"{self.name} refused its input: {self._reason(done.stderr, histories)}")
         answers, effects = [], []
         for line in done.stdout.decode().splitlines():  # an empty line ends a history, which may have no effects
             if line:
@@ -37,6 +38,16 @@ class Core:
         if [len(a) for a in answers] != [len(commands) for _, commands in histories]:
             raise CoreError("the core gave another number of effects than there were commands")
         return answers
+
+    @staticmethod
+    def _reason(said, histories):
+        """The line that the core couldn't read. It says only the number, and that counts the empty lines too."""
+        words = said.decode(errors="replace").split()
+        if words[:1] != ["line"] or not words[1].isdigit():
+            return said.decode(errors="replace").strip() or "it said nothing"
+        with_ends = [line for start, commands in histories for line in (start, *commands, "")]
+        number = int(words[1]) - 1
+        return f"can't read {with_ends[number]!r}" if number < len(with_ends) else "it ends too early"
 
     def decide(self, start, commands):
         """The effect of the last command. It belongs to whoever stored that command, and to nobody else."""
