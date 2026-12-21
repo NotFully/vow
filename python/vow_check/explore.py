@@ -1,0 +1,225 @@
+"""Runs a few workers on somebody's code, one line at a time, and decides who goes next, who dies and what comes twice.
+
+Each worker is a thread. It stops at chosen lines of the code under test, and goes on when the explorer says so. So
+only one of them runs at a time, unless one waits for a lock that another holds.
+"""
+import ast
+import asyncio
+import functools
+import gc
+import inspect
+import os
+import pathlib
+import queue
+import random
+import shutil
+import sys
+import tempfile
+import threading
+import time
+
+PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
+HUNG = 5  # seconds until it counts as hung, when nobody else is left to wait for
+GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
+
+
+class Crash(BaseException):
+    """The worker dies here. `except Exception` doesn't catch it, but `finally` still runs, or a lock of this process
+    would stay locked."""
+
+
+class Stopped(BaseException):
+    """The run is over, so this worker has to end."""
+
+
+class Hung(Exception):
+    pass
+
+
+def where_from(watch):
+    """Says whether a file belongs to the code under test: the given modules, or else whatever is under the current folder."""
+    if watch is not None:
+        files = {os.path.abspath(inspect.getsourcefile(module)) for module in watch}
+        return lambda file: os.path.abspath(file) in files
+    here, mine = os.path.abspath(os.getcwd()) + os.sep, os.path.dirname(os.path.abspath(__file__)) + os.sep
+    outside = ("site-packages", "dist-packages", f"{os.sep}lib{os.sep}python")
+
+    def watched(file):
+        file = os.path.abspath(file)
+        return file.startswith(here) and not file.startswith(mine) and not any(part in file for part in outside)
+
+    return watched
+
+
+@functools.lru_cache(maxsize=None)
+def headers_of_with(file):
+    """The lines of `with ...:`. Python comes back to them to leave the block, and an exception that a tracer raises
+    just then would skip the leaving. A lock would stay locked, which the death of a real process doesn't do."""
+    try:
+        with open(file, encoding="utf-8") as source:
+            tree = ast.parse(source.read())
+    except (OSError, SyntaxError, ValueError):
+        return frozenset()
+    found = [node for node in ast.walk(tree) if isinstance(node, (ast.With, ast.AsyncWith))]
+    return frozenset(line for node in found for line in range(node.lineno, max(node.body[0].lineno, node.lineno + 1)))
+
+
+class World:
+    """What outlives a worker: a clock that the explorer moves, and an empty folder for a database or files."""
+
+    def __init__(self):
+        self.now = 1_800_000_000.0
+        self._folder = None
+
+    def clock(self):
+        """Seconds, like time.time(). Let your leases use it, since the explorer moves it on by hours."""
+        return self.now
+
+    @property
+    def folder(self):
+        if self._folder is None:
+            self._folder = pathlib.Path(tempfile.mkdtemp(prefix="vow-check-"))
+        return self._folder
+
+    def _close(self):
+        if self._folder is not None:
+            shutil.rmtree(self._folder, ignore_errors=True)
+
+
+class Worker:
+    def __init__(self, explorer, name, action, seed):
+        self.explorer, self.name, self.action = explorer, name, action
+        self.random, self.order, self.go = random.Random(seed), None, threading.Semaphore(0)
+        self.state, self.place, self.dead, self.ending = "ready", None, False, None
+        self.on_death, self.on_error = lambda: None, lambda error: None
+        self.thread = threading.Thread(target=self._run, name=f"vow-check {name}", daemon=True)
+
+    # The rest of this class runs in the worker's own thread.
+    def _run(self):
+        self._wait()
+        try:
+            if self.order == "stop":
+                raise Stopped
+            sys.settrace(self._trace)
+            result = self.action(self)
+            if inspect.iscoroutine(result):
+                asyncio.run(result)
+        except (Crash, Stopped):
+            pass
+        except BaseException as error:  # the code under test may raise what it likes: its job just isn't done
+            self.on_error(error)
+        finally:
+            sys.settrace(None)
+            self.action = None
+            if self.dead:
+                gc.collect()  # closes what the dead worker had open, such as a transaction, as the death of a process does
+            self._say("ended")
+
+    def _say(self, state):
+        self.state = state
+        self.explorer.news.put(self)
+
+    def _wait(self):
+        self.go.acquire()
+
+    def _trace(self, frame, event, _argument):
+        if self.dead or not self.explorer.watched(frame.f_code.co_filename):
+            return None
+        return self._line
+
+    def _line(self, frame, event, _argument):
+        if self.dead:
+            return None  # `finally` may free its locks in peace
+        if event == "line":
+            self.place = file, line = frame.f_code.co_filename, frame.f_lineno
+            if self.ending or self.random.random() < self.explorer.stops:
+                self.pause(now=line not in headers_of_with(file))
+        return self._line
+
+    def pause(self, now=True):
+        """Lets the explorer decide what happens next. If the worker can't die `now`, it does so at its next line."""
+        if not self.ending:
+            self._say("paused")
+            self._wait()
+            self.ending = {"stop": Stopped, "die": Crash}.get(self.order)
+        if self.ending and now:
+            if self.ending is Crash and not self.dead:
+                self.explorer.died = True
+                self.on_death()
+            self.dead = True
+            raise self.ending
+
+
+class Explorer:
+    """One run, which its seed decides."""
+
+    def __init__(self, seed, world, watched, workers):
+        self.random, self.world, self.watched, self.limit = random.Random(seed), world, watched, workers
+        self.stops = self.random.choice([0.05, 0.2, 0.5])
+        self.news, self.live, self.count = queue.Queue(), [], 0
+        self.lock, self.events, self.last, self.died = threading.Lock(), [], None, False
+
+    def note(self, worker, text):
+        self.events.append((worker.name if worker else None, text, worker.place if worker else None))
+
+    def calling(self, otherwise):
+        """The worker whose thread this is. Code under test often puts its fake into a global, where others find it."""
+        me = threading.current_thread()
+        return next((worker for worker in self.live if worker.thread is me), otherwise)
+
+    def _switch(self, worker):
+        """Notes where the one before was left standing, if it still is and that is news."""
+        before, self.last = self.last, worker
+        if before and before is not worker and before in self.live and before.place and before.state != "ready":
+            mine = [event for event in self.events if event[0] == before.name]
+            if not mine or mine[-1][2] != before.place:
+                self.note(before, "stands still")
+
+    def start(self, action):
+        self.count += 1
+        worker = Worker(self, f"worker {self.count}", action, self.random.random())
+        self.live.append(worker)
+        worker.thread.start()
+        return worker
+
+    def resume(self, worker, order="go"):
+        """Lets it run to its next stop, or until it seems to wait for somebody else."""
+        if order != "stop":
+            self._switch(worker)
+        worker.order, worker.state = order, "running"
+        worker.go.release()
+        self._listen(worker, PATIENCE)
+
+    def _listen(self, worker, patience):
+        end = time.monotonic() + patience
+        while worker.state == "running":
+            try:
+                self.news.get(timeout=max(end - time.monotonic(), 0.0001))
+            except queue.Empty:
+                break
+        self.live = [each for each in self.live if each.state != "ended"]
+
+    def waiting(self):
+        return [worker for worker in self.live if worker.state in ("ready", "paused")]
+
+    def _hung(self):
+        return GIVEN_UP if self.died else HUNG
+
+    def wait(self):
+        """Gives those who wait for each other some time."""
+        self._listen(self.live[0], PATIENCE)
+
+    def finish(self, order="go", until=lambda: False):
+        """Lets everybody end."""
+        quiet = time.monotonic() + self._hung()
+        while self.live and not until():
+            ready = self.waiting()
+            if ready:
+                self.resume(ready[0], order)
+                quiet = time.monotonic() + self._hung()
+            else:
+                self.wait()
+                if time.monotonic() > quiet:
+                    if order == "stop":
+                        return
+                    raise Hung(self.live[0].place)
