@@ -1,0 +1,38 @@
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
+
+#![dialect(Rust)]
+
+use crate::{book, Command, Effect};
+
+fn start(line: &str) -> Option<()> {
+    if line == "booking" { Some(()) } else { None }
+}
+
+fn command(line: &str) -> Option<Command> {
+    if let Some(who) = line.strip_prefix("release ") {
+        return Some(Command::Release(who.parse().ok()?));
+    }
+    if let Some(rest) = line.strip_prefix("confirm ") {
+        let (who, now) = rest.split_once(' ')?;
+        return Some(Command::Confirm(who.parse().ok()?, now.parse().ok()?));
+    }
+    let (who, times) = line.strip_prefix("hold ")?.split_once(' ')?;
+    let (now, until) = times.split_once(' ')?;
+    Some(Command::Hold(who.parse().ok()?, now.parse().ok()?, until.parse().ok()?))
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Holds(who, until) => format!("holds {} {}", who, until),
+        Effect::Busy => String::from("busy"),
+        Effect::Booked(who) => format!("booked {}", who),
+        Effect::Repeat => String::from("repeat"),
+        Effect::Refused => String::from("refused"),
+        Effect::Freed => String::from("freed"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |(), history| book(history), show)
+}

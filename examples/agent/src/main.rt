@@ -1,0 +1,92 @@
+//! A guard between an AI agent, or any script, and what it can do. It has a budget, dangerous actions need a yes
+//! from a person each time, and a stop is final.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// It wants to do something harmless at this cost: tokens, money, requests.
+    Spend(u64),
+    /// It wants to do this dangerous action. The host numbers them, by their full text and arguments.
+    Act(u64),
+    /// A person allows this action, once. Only the last yes counts.
+    Confirm(u64),
+    Stop,
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    Allow(u64),
+    /// Do this action, now and once.
+    Perform(u64),
+    AskPerson(u64),
+    Confirmed(u64),
+    OverBudget,
+    Stopped,
+}
+
+#[derive(Clone, Copy)]
+pub struct Guard { left: u64, stopped: bool, confirmed: bool, action: u64 }
+
+impl Process for Guard {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Guard, Effect) {
+        let Guard { left, stopped, confirmed, action } = self;
+        if stopped {
+            return (self, Effect::Stopped);
+        }
+        match command {
+            Command::Spend(cost) => {
+                if left < cost {
+                    return (self, Effect::OverBudget);
+                }
+                (Guard { left: left - cost, stopped, confirmed, action }, Effect::Allow(cost))
+            }
+            Command::Act(wanted) => {
+                if !confirmed || wanted != action {
+                    return (self, Effect::AskPerson(wanted));
+                }
+                (Guard { left, stopped, confirmed: false, action }, Effect::Perform(wanted))
+            }
+            Command::Confirm(allowed) => {
+                (Guard { left, stopped, confirmed: true, action: allowed }, Effect::Confirmed(allowed))
+            }
+            Command::Stop => (Guard { left, stopped: true, confirmed, action }, Effect::Stopped),
+        }
+    }
+}
+
+#[total]
+pub fn guard(budget: u64, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start budget) history.now }
+    ensures within_budget { specs.total specs.allowed result ≤ budget }
+    // Each yes allows its own action, once.
+    ensures confirmed {
+        (action : ℕ) → specs.total (specs.performs action) result ≤ specs.total (specs.confirms action) history.now
+    }
+    ensures asked_first {
+        (action : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
+        → specs.NotConfirmed action before → specs.total (specs.performs action) (take (length before) result) ≡ 0
+    }
+    ensures stopped {
+        (before after : List types.Command) → history.now ≡ before ++ (types.Command.Stop ∷ after)
+        → specs.total specs.does (drop (length before) result) ≡ 0
+    }
+{
+    vow::run(Guard { left: budget, stopped: false, confirmed: false, action: 0 }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    host::serve()
+}

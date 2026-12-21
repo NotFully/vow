@@ -1,0 +1,37 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use refl, ℕ, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.stock.crate.needs use
+    supply-returns-clause-enough-goal
+from Rattle.stock.specs use Valid, given, returns, step
+from Rattle.stock.types use Command, Effect, Stock
+use Rattle.stock.types as types
+from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, within
+from std.Path use ◌∙◌
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays stock (types.Command.Take _) ok = grind
+stays stock (types.Command.Return _) ok = grind
+
+-- The capacity never changes, and no more is left than that.
+abbrev Holds : ℕ → Stock → Type 0
+Holds capacity stock = (stock.capacity ≡ capacity) × (stock.left ≤ capacity)
+
+keeps : (capacity : ℕ) → Stays step (Holds capacity)
+keeps capacity stock (types.Command.Take _) ok = (grind, grind)
+keeps capacity stock (types.Command.Return _) ok = (grind, grind)
+
+enough : (capacity : ℕ) → Affords step (Holds capacity) (λ stock. stock.left) given returns
+enough capacity stock (types.Command.Take _) ok = grind
+enough capacity stock (types.Command.Return _) ok = grind
+
+pub supply-returns-clause-enough {𝓁} : supply-returns-clause-enough-goal {𝓁}
+supply-returns-clause-enough known before during after is =
+    let capacity = known.args.capacity in
+    rw (known.run.ensures.value, is) (
+      within step (Holds capacity) (λ stock. stock.left) given returns (keeps capacity) (enough capacity) capacity
+        (λ _ ok. ok.1) _ before during after (refl, omega))

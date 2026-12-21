@@ -1,0 +1,88 @@
+-- What a booking has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, leb, ltb, not, ℕ, ⊤, ◌<◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.booking.types use Booking, Command, Effect, Stage
+use Rattle.booking.types as types
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
+
+abbrev pub Valid : Booking → Type 0
+Valid _ = ⊤
+
+abbrev pub start : Booking
+start = record { stage = types.Stage.Free }
+
+abbrev pub moves : Stage → Command → Stage × Effect
+moves types.Stage.Free (types.Command.Hold who now until) =
+    cond (leb until now) (types.Stage.Free, types.Effect.Refused)
+      (types.Stage.Held who until, types.Effect.Holds who until)
+moves (types.Stage.Held holder end) (types.Command.Hold who now until) =
+    let later = cond (ltb end until) until end in
+    cond (leb until now) (types.Stage.Held holder end, types.Effect.Refused)
+      (cond (eqb holder who) (types.Stage.Held who later, types.Effect.Holds who later)
+        (cond (ltb now end) (types.Stage.Held holder end, types.Effect.Busy)
+          (types.Stage.Held who until, types.Effect.Holds who until)))
+moves (types.Stage.Taken owner) (types.Command.Hold who now until) =
+    cond (leb until now) (types.Stage.Taken owner, types.Effect.Refused)
+      (types.Stage.Taken owner, cond (eqb owner who) types.Effect.Repeat types.Effect.Busy)
+moves types.Stage.Free (types.Command.Confirm _ _) = (types.Stage.Free, types.Effect.Refused)
+moves (types.Stage.Held holder end) (types.Command.Confirm who now) =
+    cond (not (eqb holder who) || leb end now) (types.Stage.Held holder end, types.Effect.Refused)
+      (types.Stage.Taken who, types.Effect.Booked who)
+moves (types.Stage.Taken owner) (types.Command.Confirm who _) =
+    (types.Stage.Taken owner, cond (eqb owner who) types.Effect.Repeat types.Effect.Refused)
+moves types.Stage.Free (types.Command.Release _) = (types.Stage.Free, types.Effect.Refused)
+moves (types.Stage.Held holder end) (types.Command.Release who) =
+    cond (not (eqb holder who)) (types.Stage.Held holder end, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)
+moves (types.Stage.Taken owner) (types.Command.Release who) =
+    cond (not (eqb owner who)) (types.Stage.Taken owner, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)
+
+abbrev pub step : Booking → Command → Booking × Effect
+step it command = let next = moves it.stage command in (record { stage = next.0 }, next.1)
+
+-- What the promises count, in the answers and in the commands.
+abbrev pub books : Effect → ℕ
+books (types.Effect.Booked _) = 1
+books _ = 0
+
+abbrev pub books_for : ℕ → Effect → ℕ
+books_for who (types.Effect.Booked other) = cond (eqb other who) 1 0
+books_for _ _ = 0
+
+abbrev pub holds : ℕ → Effect → ℕ
+holds who (types.Effect.Holds other _) = cond (eqb other who) 1 0
+holds _ _ = 0
+
+-- Whether this lets anybody but `who` hold it or book it.
+abbrev pub gives_others : ℕ → Effect → ℕ
+gives_others who (types.Effect.Holds other _) = cond (eqb other who) 0 1
+gives_others who (types.Effect.Booked other) = cond (eqb other who) 0 1
+gives_others _ _ = 0
+
+abbrev pub releases : Command → ℕ
+releases (types.Command.Release _) = 1
+releases _ = 0
+
+-- `who` doesn't release it, and nobody asks for it at `until` or later.
+abbrev pub DoesntDisturb : ℕ → ℕ → Command → Type 0
+DoesntDisturb who _ (types.Command.Release other) = other ≢ who
+DoesntDisturb _ until (types.Command.Hold _ now _) = now < until
+DoesntDisturb _ _ (types.Command.Confirm _ _) = ⊤
+
+abbrev pub Undisturbed : ℕ → ℕ → List Command → Type 0
+Undisturbed who until = Every (DoesntDisturb who until)
+
+abbrev pub DoesntRelease : ℕ → Command → Type 0
+DoesntRelease who (types.Command.Release other) = other ≢ who
+DoesntRelease _ _ = ⊤
+
+abbrev pub Kept : ℕ → List Command → Type 0
+Kept who = Every (DoesntRelease who)
+
+-- Every hold of `who` ends by `end`, and they confirm only then or later.
+abbrev pub IsLate : ℕ → ℕ → Command → Type 0
+IsLate who end (types.Command.Hold other _ until) = other ≡ who → until ≤ end
+IsLate who end (types.Command.Confirm other now) = other ≡ who → end ≤ now
+IsLate _ _ (types.Command.Release _) = ⊤
+
+abbrev pub Late : ℕ → ℕ → List Command → Type 0
+Late who end = Every (IsLate who end)

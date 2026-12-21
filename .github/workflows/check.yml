@@ -21,4 +21,4 @@ jobs:
         run: |
           tools/new.sh fresh
           tools/build.py examples/fresh
-          bin/fresh
+          test "$(printf 'fresh\nsend\nsend\n\n' | bin/fresh | xargs)" = "notice sent_before"

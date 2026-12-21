@@ -1,0 +1,32 @@
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
+
+#![dialect(Rust)]
+
+use crate::{guard, Command, Effect};
+
+fn start(line: &str) -> Option<()> {
+    if line == "approval" { Some(()) } else { None }
+}
+
+fn command(line: &str) -> Option<Command> {
+    match line {
+        "approve" => Some(Command::Approve),
+        "revoke" => Some(Command::Revoke),
+        "run" => Some(Command::Run),
+        _ => None,
+    }
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Approved => String::from("approved"),
+        Effect::Revoked => String::from("revoked"),
+        Effect::Execute => String::from("execute"),
+        Effect::Refused => String::from("refused"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |(), history| guard(history), show)
+}

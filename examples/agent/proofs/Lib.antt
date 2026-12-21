@@ -1,0 +1,66 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use cond, eqb, false, refl, true, ℕ, ⊤, ◌&&◌, ◌≡◌, ◌≢◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.agent.crate.needs use
+    guard-returns-clause-asked_first-goal, guard-returns-clause-confirmed-goal, guard-returns-clause-stopped-goal,
+    guard-returns-clause-within_budget-goal
+from Rattle.agent.specs use DoesntConfirm, Valid, allowed, confirms, does, performs, step
+from Rattle.agent.types use Command, Effect, Guard
+use Rattle.agent.types as types
+from Rattle.vow.specs.Lemmas.Promises use 
+    Affords, Hushed, Stays, Stops, always, at_most, covered, for_good, until
+from std.Path use ◌∙◌
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays _ _ _ = tt
+
+within : Affords step Valid (λ it. it.left) allowed (λ _. 0)
+within it command ok = grind_qf
+
+-- This action may be done once if the last yes was for it.
+abbrev left : ℕ → Guard → ℕ
+left action it = cond (it.confirmed && eqb it.action action) 1 0
+
+once : (action : ℕ) → Affords step Valid (left action) (performs action) (confirms action)
+once action it command ok = grind_qf
+
+abbrev Unasked : ℕ → Guard → Type 0
+Unasked action it = it.confirmed ≡ true → it.action ≢ action
+
+unasked : (action : ℕ) → Hushed step Valid (Unasked action) (DoesntConfirm action) (performs action)
+unasked action it command ok calm none = (grind_qf, grind_qf)
+
+abbrev Over : Guard → Type 0
+Over it = it.stopped ≡ true
+
+stops : Stops step Valid Over (λ _. ⊤) does types.Command.Stop
+stops it _ = (grind_qf, grind_qf)
+
+over : Hushed step Valid Over (λ _. ⊤) does
+over it command ok calm _ = (grind_qf, grind_qf)
+
+pub guard-returns-clause-within_budget {𝓁} : guard-returns-clause-within_budget-goal {𝓁}
+guard-returns-clause-within_budget known =
+    rw known.run.ensures.value (
+      at_most step Valid (λ it. it.left) allowed stays within _ known.args.history.now tt known.args.budget omega)
+
+pub guard-returns-clause-confirmed {𝓁} : guard-returns-clause-confirmed-goal {𝓁}
+guard-returns-clause-confirmed known action =
+    rw known.run.ensures.value (
+      covered step Valid (left action) (performs action) (confirms action) stays (once action) _
+        known.args.history.now tt refl)
+
+pub guard-returns-clause-asked_first {𝓁} : guard-returns-clause-asked_first-goal {𝓁}
+guard-returns-clause-asked_first known action before after is none =
+    rw (known.run.ensures.value, is) (
+      until step Valid (Unasked action) (DoesntConfirm action) (performs action) stays (unasked action) _
+        before after tt grind_qf none)
+
+pub guard-returns-clause-stopped {𝓁} : guard-returns-clause-stopped-goal {𝓁}
+guard-returns-clause-stopped known before after is =
+    rw (known.run.ensures.value, is) (
+      for_good step Valid Over (λ _. ⊤) does stays types.Command.Stop stops over _ before after tt (always after))

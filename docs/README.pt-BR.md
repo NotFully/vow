@@ -8,22 +8,23 @@
 
 [English](../README.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · **Português** · [Deutsch](README.de.md)
 
-`vow` é uma biblioteca para [Rattle](https://github.com/anthropics/rattle), a linguagem da Anthropic parecida com Rust cujo compilador verifica provas sobre o seu código. Ela serve para processos que precisam cumprir uma promessa: pedidos, reembolsos, assinaturas, cupons.
+`vow` é uma biblioteca para [Rattle](https://github.com/anthropics/rattle), a linguagem da Anthropic parecida com Rust cujo compilador verifica provas sobre o seu código. Ela serve para processos em que algo nunca pode acontecer duas vezes, vezes demais, tarde demais ou sem permissão: reservas, aprovações, tarefas, pagamentos, as ações de um agente de IA.
 
-- Os ingressos são comprados **no máximo uma vez**, por mais que o banco repita o aviso.
-- Nunca se devolve **mais dinheiro** do que foi pago.
-- Depois de um cancelamento, **nenhuma cobrança é decidida** até que alguém retome a assinatura.
+- Um assento, uma mesa ou uma trava tem **um só dono por vez**, e uma reserva vencida não pode ser confirmada.
+- Uma ação perigosa só roda **depois de um sim**, e uma vez para cada sim.
+- Uma tarefa é tentada **no máximo** cinco vezes, e nunca mais depois de pronta.
+- Nunca se devolve **mais dinheiro** do que foi pago, por mais que o banco repita o aviso.
 
 Você prova que um único passo cumpre a promessa. A biblioteca prova que qualquer histórico de comandos a cumpre, com repetições, atrasos e reinícios, em qualquer ordem.
 
 > [!WARNING]
 > Isto é um experimento. Rattle é uma prévia de pesquisa, sem manutenção nem auditoria. Não confie dinheiro de verdade a ela.
 
-**Conteúdo:** [Por quê](#por-quê) · [Como funciona](#como-funciona) · [Início rápido](#início-rápido) · [Seu primeiro processo](#seu-primeiro-processo) · [Promessas](#promessas) · [Exemplos](#exemplos) · [Usando no seu serviço](#usando-no-seu-serviço) · [O que não está provado](#o-que-não-está-provado) · [Perguntas frequentes](#perguntas-frequentes) · [Estrutura](#estrutura)
+**Conteúdo:** [Por quê](#por-quê) · [Como funciona](#como-funciona) · [Início rápido](#início-rápido) · [Para que serve](#para-que-serve) · [Seu primeiro processo](#seu-primeiro-processo) · [Promessas](#promessas) · [Exemplos](#exemplos) · [Usando no seu serviço](#usando-no-seu-serviço) · [O que não está provado](#o-que-não-está-provado) · [Perguntas frequentes](#perguntas-frequentes) · [Estrutura](#estrutura)
 
 ## Por quê
 
-Código de pagamento raramente quebra quando tudo dá certo. Ele quebra quando o banco envia o mesmo aviso duas vezes, quando um cancelamento chega antes do pagamento ou quando um servidor cai logo depois de pedir um reembolso. Os testes experimentam algumas dessas ordens de eventos, mas sempre há mais ordens do que testes.
+Esse tipo de código raramente quebra quando tudo dá certo. Ele quebra quando um aviso chega duas vezes, quando um cancelamento chega antes do pagamento, quando dois clientes querem o mesmo assento ou quando um servidor cai no meio do caminho. Os testes experimentam algumas dessas ordens de eventos, mas sempre há mais ordens do que testes.
 
 Com `vow`, você escreve a regra uma única vez, como uma promessa. O compilador então a prova para qualquer ordem dos eventos, ou se recusa a compilar o programa e muitas vezes mostra valores que a quebram.
 
@@ -50,7 +51,28 @@ tools/setup.sh
 ./check.sh
 ```
 
-A Anthropic não publica binários, então `setup.sh` baixa o compilador do [rattleup](https://github.com/mikamika06/rattleup), uma compilação não oficial. Ele confere o SHA-256 que [várias pessoas](https://github.com/anthropics/rattle/issues/13) obtiveram ao compilar o mesmo commit por conta própria. `check.sh` leva cerca de um minuto.
+A Anthropic não publica binários, então `setup.sh` baixa o compilador do [rattleup](https://github.com/mikamika06/rattleup), uma compilação não oficial. Ele confere o SHA-256 que [várias pessoas](https://github.com/anthropics/rattle/issues/13) obtiveram ao compilar o mesmo commit por conta própria. `check.sh` leva alguns minutos.
+
+## Para que serve
+
+Procure uma frase com "nunca" ou "no máximo" sobre uma única coisa que tenha vida própria.
+
+| Seu caso | Comece por |
+|---|---|
+| Um assento, uma mesa, um quarto de hotel por uma noite, um horário com o médico, um nome de usuário, uma trava de arquivo | [`booking`](../examples/booking) |
+| Produtos de um estoque, ingressos sem lugar marcado, conexões, licenças | [`stock`](../examples/stock) |
+| Uma implantação, um pagamento ou uma exclusão que precisa de aprovação, um acesso que pode ser revogado | [`approval`](../examples/approval) |
+| Uma tarefa em uma fila, um webhook a entregar, um e-mail a enviar, qualquer coisa com novas tentativas | [`job`](../examples/job) |
+| O que um agente de IA ou um script pode gastar e fazer | [`agent`](../examples/agent) |
+| Um limite de usos: cupons, códigos de acesso, convites, testes grátis | [`coupon`](../examples/coupon) |
+| Algo periódico que as pessoas podem parar: cobranças, boletins, lembretes | [`subscription`](../examples/subscription) |
+| Dinheiro que entra e é devolvido | [`order`](../examples/order), [`refund`](../examples/refund) |
+
+Não serve para tudo:
+
+- **"No fim, vai acontecer."** Ela prova que um e-mail não é enviado duas vezes, e não que ele chega.
+- **Regras sobre muitas coisas ao mesmo tempo.** O estado ainda não pode ter uma lista, então há um processo por assento e nenhum para "no máximo metade da sala".
+- **Cálculos, relatórios e buscas.** Eles não têm comandos nem promessas.
 
 ## Seu primeiro processo
 
@@ -60,7 +82,7 @@ Vamos criar um cupom que só dá desconto tantas vezes quanto o limite permite. 
 tools/new.sh promo
 ```
 
-Ele tem três arquivos. Em cada um, você mantém o começo e substitui o final. Copie daqui os símbolos incomuns. A versão pronta está em [`examples/coupon`](../examples/coupon).
+Ele tem quatro arquivos. Em cada um, você mantém o começo e substitui o final. Copie daqui os símbolos incomuns. A versão pronta está em [`examples/coupon`](../examples/coupon).
 
 **1. Escreva o passo.** Em `src/main.rt`, substitua tudo o que está abaixo de `use vow::Process;` por este bloco e pelo seguinte.
 
@@ -94,7 +116,7 @@ impl Process for State {
 }
 ```
 
-**2. Escreva as promessas** como contrato de uma função. `is` diz que o programa segue a especificação e começa no estado certo. `limited` diz que, para qualquer limite e qualquer histórico, a soma dos descontos não passa do limite. `main` só experimenta uma vez.
+**2. Escreva as promessas** como contrato de uma função. `is` diz que o programa segue a especificação e começa no estado certo. `limited` diz que, para qualquer limite e qualquer histórico, a soma dos descontos não passa do limite. `main` o executa como programa, com as palavras do passo 5.
 
 ```rust
 /// This holds for every limit and every history.
@@ -106,12 +128,10 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
     vow::run(State { left: limit }, history)
 }
 
+#[unconfined]
+#[partial]
 fn main() -> u8 {
-    let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
-    match out.get(2) {
-        Some(Effect::UsedUp) => 0,
-        _ => 1,
-    }
+    host::serve()
 }
 ```
 
@@ -151,6 +171,30 @@ decide-returns-clause-limited known =
 
 As importações no começo deste arquivo ainda têm os nomes do modelo, então troque dois deles: `notices` → `discounts`, `decide-returns-clause-once-goal` → `decide-returns-clause-limited-goal`.
 
+**5. Dê palavras a ele**, para que qualquer linguagem possa usá-lo. Em `src/host.rt`, substitua tudo o que está abaixo da linha que começa com `use crate::`. A biblioteca cuida do resto da leitura e da impressão.
+
+```rust
+fn start(line: &str) -> Option<u32> {
+    line.strip_prefix("coupon ")?.parse().ok()
+}
+
+fn command(line: &str) -> Option<Command> {
+    if line == "use" { Some(Command::Use) } else { None }
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Discount => String::from("discount"),
+        Effect::UsedUp => String::from("used_up"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |limit, history| decide(limit, history), show)
+}
+```
+
 | Você escreveu | Significa |
 |---|---|
 | `ensures` | O que vale sempre que a função retorna |
@@ -161,11 +205,11 @@ As importações no começo deste arquivo ainda têm os nomes do modelo, então 
 | `known.run.ensures.value` | O que o contrato de `vow::run` garante sobre esta chamada |
 | `at_most` | O teorema da biblioteca que leva de um passo a qualquer histórico |
 
-Agora compile e execute:
+Agora compile e pergunte sobre três usos de um cupom com limite 2:
 
 ```sh
 tools/build.py examples/promo
-bin/promo && echo works
+printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 ```
 
 **Depois, quebre.** Faça com que usar o cupom não custe nada: escreva `left: self.left` no código e `left = state.left` na especificação. Os dois continuam de acordo, mas a promessa deixou de valer, e a compilação falha. Resumindo:
@@ -191,6 +235,8 @@ Ele achou o caso sozinho: resta um uso, um desconto é dado e ainda resta um uso
 | O mesmo em qualquer parte do histórico | `within` | O mesmo, e um limite para o que pode restar |
 | Silêncio depois de um comando | `silent` | O comando inicia o silêncio e nenhum comando permitido o quebra |
 | Silêncio até um comando | `until` | O mesmo, desde o começo |
+| Silêncio depois de uma resposta, como "é seu" | `since` | A resposta inicia o silêncio e nenhum comando permitido o quebra |
+| Os dois acima, até o fim do histórico | `for_good`, `onward` | O mesmo |
 | Comandos posteriores nunca mudam respostas anteriores | `earlier` | Nada: vale para todo processo |
 | Um reinício não muda nada | `resumes` | Nada: vale para todo processo |
 
@@ -201,6 +247,11 @@ Elas estão em [`Promises.antt`](../vow/lemmas/Promises.antt), com comentários 
 | Exemplo | O que está provado |
 |---|---|
 | [`coupon`](../examples/coupon) | Um código não dá desconto mais vezes do que o seu limite permite. |
+| [`booking`](../examples/booking) | Um cliente por vez o segura, até o prazo que lhe foi informado. Uma reserva vencida não pode ser confirmada. A reserva é feita uma vez, e mais uma para cada liberação. |
+| [`stock`](../examples/stock) | Em qualquer parte do histórico, não se entrega mais do que existe, somado ao que volta. |
+| [`approval`](../examples/approval) | Só roda depois de um sim, e uma vez para cada um. Dois cliques em "aprovar" permitem uma vez, e nada roda depois de uma revogação. |
+| [`job`](../examples/job) | Um processo por vez a segura. Ela começa no máximo tantas vezes quanto o limite permite, e nunca mais depois de pronta. |
+| [`agent`](../examples/agent) | Ele nunca gasta mais do que o orçamento. Cada ação perigosa precisa do seu próprio sim, toda vez. Depois de uma parada, ele não faz nada. |
 | [`order`](../examples/order) | Os ingressos são comprados no máximo uma vez, e cada reembolso é enviado no máximo uma vez. Os reembolsos nunca passam do preço nem do que o banco informou como pago, e nada é comprado nem devolvido antes de um pagamento no valor certo. Um cancelamento anterior a esse pagamento é definitivo. |
 | [`subscription`](../examples/subscription) | Cada período é cobrado no máximo uma vez, e nenhum entre um cancelamento e a retomada seguinte. |
 | [`refund`](../examples/refund) | O banco é acionado no máximo uma vez por tentativa, e uma nova tentativa exige que uma pessoa confirme que a anterior não enviou dinheiro. Ele nunca é acionado antes de o fornecedor do ingresso concordar. |
@@ -209,7 +260,7 @@ Para revisar um exemplo, leia primeiro as linhas `ensures` em `src/main.rt` e de
 
 ## Usando no seu serviço
 
-`order`, `subscription` e `refund` também são programas que leem comandos como texto e imprimem efeitos, então qualquer linguagem pode chamá-los. Há um pequeno [cliente em Python](../python/vow_client.py):
+Cada processo também é um programa que lê comandos como texto e imprime efeitos, então qualquer linguagem pode chamá-lo. Há um pequeno [cliente em Python](../python/vow_client.py):
 
 ```python
 from vow_client import Core
@@ -260,7 +311,7 @@ def refund(journal, ticket, price, provider, bank):
 - **O texto em volta do núcleo.** `host.rt` tem prova de segurança de memória. Que ele lê e imprime a coisa certa é apenas testado.
 - **Rattle.** Você confia no front end, no verificador de provas e no modelo de x86 dela, que [têm falhas conhecidas](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), e aqui também no compilador pré-compilado e nas provas da biblioteca padrão gravadas nele.
 
-Os exemplos são pequenos de propósito. Um pedido pago em partes vai para uma pessoa. Um período que chega depois de outro posterior é abandonado. Uma retomada que chega atrasada retoma a assinatura, a menos que a sua origem já seja conhecida.
+Os exemplos são pequenos de propósito. Um pedido pago em partes vai para uma pessoa. Um período que chega depois de outro posterior é abandonado. Uma retomada que chega atrasada retoma a assinatura, a menos que a sua origem já seja conhecida. Os horários são os que o host informa, e um processo que o host desistiu de esperar ainda pode estar trabalhando quando o próximo começa.
 
 ## Perguntas frequentes
 
@@ -274,7 +325,7 @@ Os exemplos são pequenos de propósito. Um pedido pago em partes vai para uma p
 
 **Por que não só escrever testes?** Faça os dois. Mesmo testes aleatórios conferem só alguns históricos. Uma prova cobre todos, mas só naquilo que você prometeu.
 
-**Como chamo o meu próprio processo a partir do Python?** Copie `src/host.rt` de [`examples/subscription`](../examples/subscription), troque as palavras que ele lê e imprime e chame-o em `main`, como faz esse exemplo.
+**Como chamo o meu próprio processo a partir do Python?** Compile-o e escreva `Core("promo").decide("coupon 2", ["use"])`. As palavras são as do seu `src/host.rt`.
 
 **É rápido?** Uma chamada a partir do Python leva cerca de um milissegundo, quase tudo para iniciar o programa. Cada chamada repete o histórico inteiro, então isso serve para um pedido com dezenas de comandos, e não para um log com milhões.
 

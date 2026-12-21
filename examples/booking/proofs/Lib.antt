@@ -1,0 +1,87 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use List, [], eqb, true, ℕ, ⊤, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.booking.crate.needs use
+    book-returns-clause-booked-goal, book-returns-clause-expired-goal, book-returns-clause-held-goal,
+    book-returns-clause-once-goal
+from Rattle.booking.specs use
+    DoesntDisturb, DoesntRelease, IsLate, Valid, books, books_for, gives_others, holds, releases, step
+from Rattle.booking.types use Booking, Command, Effect, Stage
+use Rattle.booking.types as types
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Opens, Stays, since, still, within
+from std.Path use ◌∙◌
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays _ _ _ = tt
+
+-- It can be booked unless it is.
+abbrev left : Stage → ℕ
+left (types.Stage.Taken _) = 0
+left _ = 1
+
+at_most_one : (it : Booking) → left it.stage ≤ 1
+at_most_one it = grind_qf
+
+once : Affords step Valid (λ it. left it.stage) books releases
+once it command ok = grind_qf
+
+pub book-returns-clause-once {𝓁} : book-returns-clause-once-goal {𝓁}
+book-returns-clause-once known before during after is =
+    rw (known.run.ensures.value, is) (
+      within step Valid (λ it. left it.stage) books releases stays once 1 (λ it _. at_most_one it) _ before during after tt)
+
+-- `who` has it, at least until then.
+abbrev Has : ℕ → ℕ → Stage → Type 0
+Has who until types.Stage.Free = ⊥
+Has who until (types.Stage.Held holder end) = (holder ≡ who) × (until ≤ end)
+Has who until (types.Stage.Taken owner) = owner ≡ who
+
+has : (who until : ℕ) → Hushed step Valid (λ it. Has who until it.stage) (DoesntDisturb who until) (gives_others who)
+has who until it command ok calm allowed = (grind_qf, grind_qf)
+
+granted : (who now until : ℕ)
+    → Opens step Valid (λ it. Has who until it.stage) (DoesntDisturb who until) (gives_others who) (holds who)
+      (types.Command.Hold who now until)
+granted who now until it ok given = (grind_qf, grind_qf)
+
+pub book-returns-clause-held {𝓁} : book-returns-clause-held-goal {𝓁}
+book-returns-clause-held known who now until before during after is =
+    rw (known.run.ensures.value, is) (
+      since step Valid (λ it. Has who until it.stage) (DoesntDisturb who until) (gives_others who) stays (holds who)
+        (types.Command.Hold who now until) (granted who now until) (has who until) _ before during after tt)
+
+abbrev Owns : ℕ → Stage → Type 0
+Owns who (types.Stage.Taken owner) = owner ≡ who
+Owns _ _ = ⊥
+
+owns : (who : ℕ) → Hushed step Valid (λ it. Owns who it.stage) (DoesntRelease who) (gives_others who)
+owns who it command ok calm allowed = (grind_qf, grind_qf)
+
+taken : (who now : ℕ)
+    → Opens step Valid (λ it. Owns who it.stage) (DoesntRelease who) (gives_others who) (books_for who)
+      (types.Command.Confirm who now)
+taken who now it ok given = (grind_qf, grind_qf)
+
+pub book-returns-clause-booked {𝓁} : book-returns-clause-booked-goal {𝓁}
+book-returns-clause-booked known who now before during after is =
+    rw (known.run.ensures.value, is) (
+      since step Valid (λ it. Owns who it.stage) (DoesntRelease who) (gives_others who) stays (books_for who)
+        (types.Command.Confirm who now) (taken who now) (owns who) _ before during after tt)
+
+-- What `who` holds is over by `end`.
+abbrev Ends : ℕ → ℕ → Stage → Type 0
+Ends who end (types.Stage.Held holder until) = holder ≡ who → until ≤ end
+Ends _ _ _ = ⊤
+
+ends : (who end : ℕ) → Hushed step Valid (λ it. Ends who end it.stage) (IsLate who end) (books_for who)
+ends who end it command ok calm allowed = (grind_qf, grind_qf)
+
+pub book-returns-clause-expired {𝓁} : book-returns-clause-expired-goal {𝓁}
+book-returns-clause-expired known who end late =
+    rw known.run.ensures.value (
+      still step Valid (λ it. Ends who end it.stage) (IsLate who end) (books_for who) stays (ends who end) _
+        known.args.history.now tt tt late)

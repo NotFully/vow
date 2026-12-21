@@ -70,8 +70,5 @@ pub fn bill(history: &[Command]) -> Vec<Effect>
 #[unconfined]
 #[partial]
 fn main() -> u8 {
-    match host::serve() {
-        Ok(status) => status,
-        Err(_) => 1,
-    }
+    host::serve()
 }

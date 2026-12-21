@@ -1,0 +1,57 @@
+//! A process as a program: commands come in as text, and effects go out as text. It is proved safe, and that it
+//! reads and prints the right thing is only tested.
+
+#![dialect(Rust)]
+
+use std::io::{self, BufRead, Write};
+use core::marker::Unconditional;
+
+/// Reads histories from standard input. Each is a line for `start`, a line for each command, and an empty line.
+/// Prints the effects of each, one to a line, and an empty line. The status is 0, or 2 if anything can't be read.
+#[unconfined]
+pub fn serve<S, C, E>(
+    start: impl Fn(&str) -> Option<S> + Unconditional,
+    command: impl Fn(&str) -> Option<C> + Unconditional,
+    decide: impl Fn(S, &[C]) -> Vec<E> + Unconditional,
+    show: impl Fn(E) -> String + Unconditional,
+) -> u8 {
+    match answer(start, command, decide, show) {
+        Ok(status) => status,
+        Err(_) => 1,
+    }
+}
+
+#[unconfined]
+fn answer<S, C, E>(
+    start: impl Fn(&str) -> Option<S> + Unconditional,
+    command: impl Fn(&str) -> Option<C> + Unconditional,
+    decide: impl Fn(S, &[C]) -> Vec<E> + Unconditional,
+    show: impl Fn(E) -> String + Unconditional,
+) -> io::Result<u8> {
+    let mut out = String::new();
+    let mut started: Option<S> = None;
+    let mut history: Vec<C> = Vec::new();
+    for line in io::stdin().lock().lines() {
+        let line = line?;
+        if line.is_empty() {
+            let Some(it) = started.take() else { return Ok(2) };
+            for effect in decide(it, &history) {
+                out.push_str(&show(effect));
+                out.push_str("\n");
+            }
+            out.push_str("\n");
+            history = Vec::new();
+        } else if started.is_none() {
+            started = start(&line);
+            if started.is_none() { return Ok(2); }
+        } else {
+            match command(&line) {
+                Some(it) => history.push(it),
+                None => return Ok(2),
+            }
+        }
+    }
+    if started.is_some() { return Ok(2); }
+    io::stdout().write_all(out.as_bytes())?;
+    Ok(0)
+}

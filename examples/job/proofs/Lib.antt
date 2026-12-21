@@ -1,0 +1,75 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use cond, ltb, refl, ℕ, ⊤, ◌-◌, ◌≡◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.job.crate.needs use
+    run-returns-clause-alone-goal, run-returns-clause-each_try_once-goal, run-returns-clause-finished-goal,
+    run-returns-clause-limited-goal
+from Rattle.job.specs use DoesntEnd, Valid, finishes, runs, runs_other, runs_try, step
+from Rattle.job.types use Command, Effect, Job, Stage
+use Rattle.job.types as types
+from Rattle.vow.specs.Lemmas.Promises use 
+    Affords, Hushed, Opens, Stays, always, at_most, onward, since
+from std.Path use ◌∙◌
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays job command ok = grind_qf
+
+limited : Affords step Valid (λ job. job.limit - job.tries) runs (λ _. 0)
+limited job command ok = grind_qf
+
+each_once : (number : ℕ) → Affords step Valid (λ job. cond (ltb job.tries number) 1 0) (runs_try number) (λ _. 0)
+each_once number job command ok = grind_qf
+
+abbrev IsRunning : Stage → Type 0
+IsRunning types.Stage.Running = ⊤
+IsRunning _ = ⊥
+
+-- This try has it.
+abbrev At : ℕ → Job → Type 0
+At number job = IsRunning job.stage × (job.tries ≡ number)
+
+starts : (number : ℕ)
+    → Opens step Valid (At number) (DoesntEnd number) (runs_other number) (runs_try number) types.Command.Next
+starts number job ok given = ((grind_qf, grind_qf), grind_qf)
+
+at : (number : ℕ) → Hushed step Valid (At number) (DoesntEnd number) (runs_other number)
+at number job command ok calm allowed = ((grind_qf, grind_qf), grind_qf)
+
+abbrev IsFinished : Stage → Type 0
+IsFinished types.Stage.Finished = ⊤
+IsFinished _ = ⊥
+
+ends : (number : ℕ)
+    → Opens step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs finishes (types.Command.Done number)
+ends number job ok given = (grind_qf, grind_qf)
+
+over : Hushed step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs
+over job command ok calm _ = (grind_qf, grind_qf)
+
+pub run-returns-clause-limited {𝓁} : run-returns-clause-limited-goal {𝓁}
+run-returns-clause-limited known =
+    rw known.run.ensures.value (
+      at_most step Valid (λ job. job.limit - job.tries) runs stays limited _ known.args.history.now omega
+        known.args.limit omega)
+
+pub run-returns-clause-each_try_once {𝓁} : run-returns-clause-each_try_once-goal {𝓁}
+run-returns-clause-each_try_once known number =
+    rw known.run.ensures.value (
+      at_most step Valid (λ job. cond (ltb job.tries number) 1 0) (runs_try number) stays (each_once number) _
+        known.args.history.now omega 1 grind_qf)
+
+pub run-returns-clause-alone {𝓁} : run-returns-clause-alone-goal {𝓁}
+run-returns-clause-alone known number before during after is =
+    rw (known.run.ensures.value, is) (
+      since step Valid (At number) (DoesntEnd number) (runs_other number) stays (runs_try number) types.Command.Next
+        (starts number) (at number) _ before during after omega)
+
+pub run-returns-clause-finished {𝓁} : run-returns-clause-finished-goal {𝓁}
+run-returns-clause-finished known number before after is =
+    rw (known.run.ensures.value, is) (λ given.
+      onward step Valid (λ job. IsFinished job.stage) (λ _. ⊤) runs stays finishes (types.Command.Done number)
+        (ends number) over _ before after omega given (always after))

@@ -1,0 +1,74 @@
+//! One action that needs a yes: a deployment, a payout, a deletion, access to a file. Each yes allows it once.
+//! If what is to be done changes, that is another action, with a process of its own.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Approve,
+    Revoke,
+    /// Somebody wants to do it now.
+    Run,
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    Approved,
+    Revoked,
+    /// Do it.
+    Execute,
+    /// Nobody has allowed it, or it was done since.
+    Refused,
+}
+
+#[derive(Clone, Copy)]
+pub struct Approval { approved: bool }
+
+impl Process for Approval {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Approval, Effect) {
+        match command {
+            Command::Approve => (Approval { approved: true }, Effect::Approved),
+            Command::Revoke => (Approval { approved: false }, Effect::Revoked),
+            Command::Run => {
+                if !self.approved {
+                    return (self, Effect::Refused);
+                }
+                (Approval { approved: false }, Effect::Execute)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn guard(history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step specs.start history.now }
+    ensures needs_approval { specs.total specs.executes result ≤ specs.total specs.approves history.now }
+    // Two clicks on "approve" allow it once: approvals can't be saved up.
+    ensures once {
+        (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.total specs.executes (specs.part before during result) ≤ 1 + specs.total specs.approves during
+    }
+    ensures revoked {
+        (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Revoke ∷ during) ++ after) → specs.NotApproved during
+        → specs.total specs.executes (specs.part before (types.Command.Revoke ∷ during) result) ≡ 0
+    }
+{
+    vow::run(Approval { approved: false }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    host::serve()
+}

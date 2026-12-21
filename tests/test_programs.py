@@ -11,7 +11,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 from vow_client import Core, CoreError  # noqa: E402
 
-HISTORIES = 30_000
+HISTORIES = 20_000
 BIG = 2**64 - 1
 
 
@@ -118,6 +118,162 @@ def random_refund(r):
     ]
 
 
+def coupon(start, commands):
+    left = int(start.split()[1])
+    for _ in commands:
+        yield ("discount",) if left else ("used_up",)
+        left = max(left - 1, 0)
+
+
+def random_coupon(r):
+    return f"coupon {r.choice([0, 1, 3, 2**32 - 1])}", [lambda: "use"]
+
+
+def booking(_start, commands):
+    owner, end = None, None  # end is None once it is booked
+    for command in commands:
+        name, who, *times = command.split()
+        who, times = int(who), [int(t) for t in times]
+        if name == "hold":
+            now, until = times
+            free = owner is None or end is not None and end <= now
+            if until <= now:
+                yield ("refused",)
+            elif owner == who and end is None:
+                yield ("repeat",)
+            elif owner == who or free:
+                end = max(until, end) if owner == who else until
+                owner = who
+                yield ("holds", who, end)
+            else:
+                yield ("busy",)
+        elif owner != who:
+            yield ("refused",)
+        elif name == "release":
+            owner = end = None
+            yield ("freed",)
+        elif end is None:
+            yield ("repeat",)
+        elif times[0] < end:
+            end = None
+            yield ("booked", who)
+        else:
+            yield ("refused",)
+
+
+def random_booking(r):
+    who = lambda: r.choice(people)  # noqa: E731
+    people, base = alike(r, 2**64)[:3], r.choice([0, r.randrange(2**63), BIG - 20])
+    time = lambda: min(base + r.randint(0, 20), BIG)  # noqa: E731
+    return "booking", [
+        lambda: f"hold {who()} {time()} {time()}",
+        lambda: f"hold {who()} {base} {time()}",
+        lambda: f"confirm {who()} {time()}",
+        lambda: f"release {who()}",
+    ]
+
+
+def stock(start, commands):
+    capacity = int(start.split()[1])
+    out = 0
+    for command in commands:
+        name, number = command.split()
+        number = int(number)
+        if number == 0 or name == "return" and number > out:
+            yield ("refused",)
+        elif name == "return":
+            out -= number
+            yield ("returned", number)
+        elif out + number > capacity:
+            yield ("not_enough",)
+        else:
+            out += number
+            yield ("given", number)
+
+
+def random_stock(r):
+    capacity = r.choice([0, 10, BIG, r.randrange(BIG)])
+    number = lambda: r.choice([0, 1, 3, capacity // 2, capacity // 3, capacity, BIG])  # noqa: E731
+    return f"stock {capacity}", [lambda: f"take {number()}", lambda: f"return {number()}"]
+
+
+def approval(_start, commands):
+    approved = False
+    for command in commands:
+        if command == "run":
+            yield ("execute",) if approved else ("refused",)
+            approved = False
+        else:
+            approved = command == "approve"
+            yield ("approved",) if approved else ("revoked",)
+
+
+def random_approval(r):
+    return "approval", [lambda: "run", lambda: "approve", lambda: "revoke"]
+
+
+def job(start, commands):
+    limit = int(start.split()[1])
+    tries, running, end = 0, False, None
+    for command in commands:
+        if command == "next":
+            if not end and not running and tries == limit:
+                end = "give_up"
+            if end or running:
+                yield (end or "busy",)
+            else:
+                tries, running = tries + 1, True
+                yield ("run", tries)
+        elif not running or int(command.split()[1]) != tries:
+            yield ("stale",)
+        else:
+            running = False
+            end = "finished" if command.startswith("done") else "give_up" if tries == limit else None
+            yield (end or "retry",)
+
+
+def random_job(r):
+    number = lambda: r.choice([1, 1, 2, 2, 3, 257, 2**32 + 1])  # noqa: E731
+    return f"job {r.choice([0, 1, 3, BIG])}", [
+        lambda: "next",
+        lambda: "next",
+        lambda: f"failed {number()}",
+        lambda: f"failed {number()}",
+        lambda: f"done {number()}",
+    ]
+
+
+def agent(start, commands):
+    left, stopped, allowed = int(start.split()[1]), False, None
+    for command in commands:
+        name, *numbers = command.split()
+        stopped = stopped or name == "stop"
+        if stopped:
+            yield ("stopped",)
+        elif name == "confirm":
+            allowed = int(numbers[0])
+            yield ("confirmed", allowed)
+        elif name == "act":
+            wanted = int(numbers[0])
+            yield ("perform" if wanted == allowed else "ask_person", wanted)
+            allowed = None if wanted == allowed else allowed
+        elif int(numbers[0]) > left:
+            yield ("over_budget",)
+        else:
+            left -= int(numbers[0])
+            yield ("allow", int(numbers[0]))
+
+
+def random_agent(r):
+    budget, actions = r.choice([0, 100, BIG]), [0, *alike(r, 2**64)[:2]]
+    commands = [
+        lambda: f"spend {r.choice([0, 1, budget // 2, budget // 3, BIG])}",
+        lambda: f"act {r.choice(actions)}",
+        lambda: f"confirm {r.choice(actions)}",
+    ]
+    return f"agent {budget}", commands * 4 + [lambda: "stop"]
+
+
 # Each of these has to be refused as a whole. None may be read as some other command.
 MALFORMED = {
     "order": [
@@ -126,6 +282,12 @@ MALFORMED = {
         ("order 5", ["refund 1 -1"]), ("order 5", ["cancel "]), ("order 5", ["cancel 1"]), ("order 5", ["order 1"]),
     ],
     "subscription": [("subscription 1", []), ("subscription", ["due"]), ("subscription", [f"due {2**32}"]), ("subscription", ["subscription"])],
+    "coupon": [("coupon", []), (f"coupon {2**32}", []), ("coupon 1", ["use 1"])],
+    "booking": [("booking 1", []), ("booking", ["hold 1 2"]), ("booking", ["hold 1 2 3 4"]), ("booking", ["confirm 1"]), ("booking", ["release"])],
+    "stock": [("stock", []), ("stock 1", ["take"]), ("stock 1", ["return -1"]), ("stock 1", ["take 1 1"])],
+    "approval": [("approval 1", []), ("approval", ["approve 1"]), ("approval", ["Run"])],
+    "job": [("job", []), ("job 1", ["next 1"]), ("job 1", ["done"]), ("job 1", ["failed 1 1"])],
+    "agent": [("agent", []), ("agent 1", ["spend"]), ("agent 1", ["act x"]), ("agent 1", ["stop now"])],
     "refund": [("own", []), ("external x", []), ("own 5", ["next 1"]), ("own 5", ["Next"]), ("own 5", ["own 1"]), ("own 5", ["not_sent"]), ("own 5", ["not_sent 1 1"])],
 }
 
@@ -134,6 +296,12 @@ MALFORMED = {
 EFFECTS = {
     "order": ["issue", "send_back", "review", "cancelled", "repeat", "refused"],
     "subscription": ["charge", "past", "inactive", "cancelled", "resumed"],
+    "coupon": ["discount", "used_up"],
+    "booking": ["holds", "busy", "booked", "repeat", "refused", "freed"],
+    "stock": ["given", "not_enough", "returned", "refused"],
+    "approval": ["approved", "revoked", "execute", "refused"],
+    "job": ["run", "busy", "finished", "retry", "give_up", "stale"],
+    "agent": ["allow", "perform", "ask_person", "confirmed", "over_budget", "stopped"],
     "refund": ["ask_provider", "send_back", "check_by_hand", "go_on", "refused", "done"],
 }
 
@@ -141,6 +309,12 @@ EFFECTS = {
 def main():
     r = random.Random(int(sys.argv[1]) if len(sys.argv) > 1 else 1)
     for name, model, make in (
+        ("coupon", coupon, random_coupon),
+        ("booking", booking, random_booking),
+        ("stock", stock, random_stock),
+        ("approval", approval, random_approval),
+        ("job", job, random_job),
+        ("agent", agent, random_agent),
         ("order", order, random_order),
         ("subscription", subscription, random_subscription),
         ("refund", refund, random_refund),

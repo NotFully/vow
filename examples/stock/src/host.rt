@@ -1,0 +1,30 @@
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
+
+#![dialect(Rust)]
+
+use crate::{supply, Command, Effect};
+
+fn start(line: &str) -> Option<u64> {
+    line.strip_prefix("stock ")?.parse().ok()
+}
+
+fn command(line: &str) -> Option<Command> {
+    if let Some(number) = line.strip_prefix("take ") {
+        return Some(Command::Take(number.parse().ok()?));
+    }
+    Some(Command::Return(line.strip_prefix("return ")?.parse().ok()?))
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Given(number) => format!("given {}", number),
+        Effect::NotEnough => String::from("not_enough"),
+        Effect::Returned(number) => format!("returned {}", number),
+        Effect::Refused => String::from("refused"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |capacity, history| supply(capacity, history), show)
+}

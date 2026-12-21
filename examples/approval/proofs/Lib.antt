@@ -1,0 +1,51 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use cond, false, refl, ℕ, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.approval.crate.needs use
+    guard-returns-clause-needs_approval-goal, guard-returns-clause-once-goal, guard-returns-clause-revoked-goal
+from Rattle.approval.specs use IsntApproval, Valid, approves, executes, step
+from Rattle.approval.types use Approval, Command, Effect
+use Rattle.approval.types as types
+from Rattle.vow.specs.Lemmas.Promises use 
+    Affords, Hushed, Stays, Stops, covered, silent, within
+from std.Path use ◌∙◌
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays _ _ _ = tt
+
+abbrev left : Approval → ℕ
+left it = cond it.approved 1 0
+
+once : Affords step Valid left executes approves
+once it command ok = grind_qf
+
+at_most_one : (it : Approval) → left it ≤ 1
+at_most_one it = grind_qf
+
+abbrev Closed : Approval → Type 0
+Closed it = it.approved ≡ false
+
+stops : Stops step Valid Closed IsntApproval executes types.Command.Revoke
+stops _ _ = (refl, refl)
+
+closed : Hushed step Valid Closed IsntApproval executes
+closed it command ok calm allowed = (grind_qf, grind_qf)
+
+pub guard-returns-clause-needs_approval {𝓁} : guard-returns-clause-needs_approval-goal {𝓁}
+guard-returns-clause-needs_approval known =
+    rw known.run.ensures.value (
+      covered step Valid left executes approves stays once _ known.args.history.now tt refl)
+
+pub guard-returns-clause-once {𝓁} : guard-returns-clause-once-goal {𝓁}
+guard-returns-clause-once known before during after is =
+    rw (known.run.ensures.value, is) (
+      within step Valid left executes approves stays once 1 (λ it _. at_most_one it) _ before during after tt)
+
+pub guard-returns-clause-revoked {𝓁} : guard-returns-clause-revoked-goal {𝓁}
+guard-returns-clause-revoked known before during after is none =
+    rw (known.run.ensures.value, is) (
+      silent step Valid Closed IsntApproval executes stays types.Command.Revoke stops closed _ before during after tt none)

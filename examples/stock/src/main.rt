@@ -1,0 +1,73 @@
+//! So many things of one kind: goods in a warehouse, tickets without seats, connections, licences.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    Take(u64),
+    Return(u64),
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    Given(u64),
+    /// There aren't so many left, so none is given.
+    NotEnough,
+    Returned(u64),
+    /// Not so many are out, or the number is 0.
+    Refused,
+}
+
+#[derive(Clone, Copy)]
+pub struct Stock { capacity: u64, left: u64 }
+
+impl Process for Stock {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Stock, Effect) {
+        let Stock { capacity, left } = self;
+        match command {
+            Command::Take(number) => {
+                if number == 0 {
+                    return (self, Effect::Refused);
+                }
+                if left < number {
+                    return (self, Effect::NotEnough);
+                }
+                (Stock { capacity, left: left - number }, Effect::Given(number))
+            }
+            Command::Return(number) => {
+                if number == 0 || capacity - left < number {
+                    return (self, Effect::Refused);
+                }
+                (Stock { capacity, left: left + number }, Effect::Returned(number))
+            }
+        }
+    }
+}
+
+#[total]
+pub fn supply(capacity: u64, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start capacity) history.now }
+    // In any part of the history no more is given than there is, plus what comes back in that part.
+    ensures enough {
+        (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.total specs.given (specs.part before during result) ≤ capacity + specs.total specs.returns during
+    }
+{
+    vow::run(Stock { capacity, left: capacity }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    host::serve()
+}

@@ -1,9 +1,15 @@
-//! Text in, text out. It is proved safe, and what it prints is only tested.
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
 
 #![dialect(Rust)]
 
-use std::io::{self, BufRead, Write};
 use crate::{refund, Command, Effect};
+
+fn start(line: &str) -> Option<(u64, bool)> {
+    if let Some(price) = line.strip_prefix("external ") {
+        return Some((price.parse().ok()?, true));
+    }
+    Some((line.strip_prefix("own ")?.parse().ok()?, false))
+}
 
 fn command(line: &str) -> Option<Command> {
     match line {
@@ -12,51 +18,22 @@ fn command(line: &str) -> Option<Command> {
         "provider_refused" => Some(Command::ProviderRefused),
         "bank_done" => Some(Command::BankDone),
         "bank_failed" => Some(Command::BankFailed),
-        _ => line.strip_prefix("not_sent ")?.parse::<u64>().ok().map(Command::NotSent),
+        _ => Some(Command::NotSent(line.strip_prefix("not_sent ")?.parse().ok()?)),
     }
 }
 
-fn start(line: &str) -> Option<(u64, bool)> {
-    if let Some(price) = line.strip_prefix("external ") {
-        return price.parse::<u64>().ok().map(|p| (p, true));
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::AskProvider => String::from("ask_provider"),
+        Effect::SendBack(number, amount) => format!("send_back {} {}", number, amount),
+        Effect::CheckByHand(number) => format!("check_by_hand {}", number),
+        Effect::GoOn => String::from("go_on"),
+        Effect::Refused => String::from("refused"),
+        Effect::Done => String::from("done"),
     }
-    line.strip_prefix("own ")?.parse::<u64>().ok().map(|p| (p, false))
 }
 
-/// Each history is `external PRICE` or `own PRICE`, its commands, and an empty line.
 #[unconfined]
-pub fn serve() -> io::Result<u8> {
-    let mut out = String::new();
-    let mut ticket: Option<(u64, bool)> = None;
-    let mut history: Vec<Command> = Vec::new();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.is_empty() {
-            let Some((price, external)) = ticket else { return Ok(2) };
-            for effect in refund(price, external, &history) {
-                match effect {
-                    Effect::AskProvider => out.push_str("ask_provider\n"),
-                    Effect::SendBack(number, amount) => out.push_str(&format!("send_back {} {}\n", number, amount)),
-                    Effect::CheckByHand(number) => out.push_str(&format!("check_by_hand {}\n", number)),
-                    Effect::GoOn => out.push_str("go_on\n"),
-                    Effect::Refused => out.push_str("refused\n"),
-                    Effect::Done => out.push_str("done\n"),
-                }
-            }
-            out.push_str("\n");
-            ticket = None;
-            history = Vec::new();
-        } else if ticket.is_none() {
-            ticket = start(&line);
-            if ticket.is_none() { return Ok(2); }
-        } else {
-            match command(&line) {
-                Some(it) => history.push(it),
-                None => return Ok(2),
-            }
-        }
-    }
-    if ticket.is_some() { return Ok(2); }
-    io::stdout().write_all(out.as_bytes())?;
-    Ok(0)
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |(price, external), history| refund(price, external, history), show)
 }

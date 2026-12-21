@@ -1,0 +1,30 @@
+-- What a stock has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use cond, eqb, ltb, ℕ, ◌+◌, ◌-◌, ◌||◌, ◌≤◌
+from Rattle.stock.types use Command, Effect, Stock
+use Rattle.stock.types as types
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use part, total
+
+abbrev pub Valid : Stock → Type 0
+Valid stock = stock.left ≤ stock.capacity
+
+abbrev pub start : ℕ → Stock
+start capacity = record { capacity = capacity; left = capacity }
+
+abbrev pub step : Stock → Command → Stock × Effect
+step stock (types.Command.Take number) =
+    cond (eqb number 0) (stock, types.Effect.Refused)
+      (cond (ltb stock.left number) (stock, types.Effect.NotEnough)
+        (record stock { left = stock.left - number }, types.Effect.Given number))
+step stock (types.Command.Return number) =
+    cond (eqb number 0 || ltb (stock.capacity - stock.left) number) (stock, types.Effect.Refused)
+      (record stock { left = stock.left + number }, types.Effect.Returned number)
+
+-- What the promise counts, in the answers and in the commands.
+abbrev pub given : Effect → ℕ
+given (types.Effect.Given number) = number
+given _ = 0
+
+abbrev pub returns : Command → ℕ
+returns (types.Command.Return number) = number
+returns _ = 0

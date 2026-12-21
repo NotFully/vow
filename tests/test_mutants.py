@@ -199,6 +199,143 @@ MUTANTS = {
             "record { left = state.left }",
         ),
     ],
+    "booking/both: a hold that is over is confirmed": [
+        (
+            CODE,
+            "if holder != who || end <= now {",
+            "if holder != who {",
+        ),
+        (
+            SPEC,
+            "cond (not (eqb holder who) || leb end now)",
+            "cond (not (eqb holder who))",
+        ),
+    ],
+    "booking/both: a running hold goes to somebody else": [
+        (
+            CODE,
+            "if now < end {",
+            "if false {",
+        ),
+        (
+            SPEC,
+            "cond (ltb now end) (types.Stage.Held holder end, types.Effect.Busy)\n          (types.Stage.Held who until, types.Effect.Holds who until)",
+            "types.Stage.Held who until, types.Effect.Holds who until",
+        ),
+    ],
+    "booking/both: anybody can release it": [
+        (
+            CODE,
+            "                if holder != who {\n                    return (self, Effect::Refused);\n                }\n                (Booking { stage: Stage::Free }",
+            "                (Booking { stage: Stage::Free }",
+        ),
+        (
+            SPEC,
+            "cond (not (eqb holder who)) (types.Stage.Held holder end, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)",
+            "(types.Stage.Free, types.Effect.Freed)",
+        ),
+        (
+            SPEC,
+            "cond (not (eqb owner who)) (types.Stage.Taken owner, types.Effect.Refused) (types.Stage.Free, types.Effect.Freed)",
+            "(types.Stage.Free, types.Effect.Freed)",
+        ),
+    ],
+    "stock/both: more comes back than went out": [
+        (
+            CODE,
+            "number == 0 || capacity - left < number",
+            "number == 0 || capacity < number",
+        ),
+        (
+            SPEC,
+            "ltb (stock.capacity - stock.left) number",
+            "ltb stock.capacity number",
+        ),
+    ],
+    "approval/both: one yes allows it for ever": [
+        (
+            CODE,
+            "(Approval { approved: false }, Effect::Execute)",
+            "(Approval { approved: true }, Effect::Execute)",
+        ),
+        (
+            SPEC,
+            "(record { approved = false }, types.Effect.Execute)",
+            "(record { approved = true }, types.Effect.Execute)",
+        ),
+    ],
+    "approval/both: a revocation is ignored": [
+        (
+            CODE,
+            "(Approval { approved: false }, Effect::Revoked)",
+            "(self, Effect::Revoked)",
+        ),
+        (
+            SPEC,
+            "step _ types.Command.Revoke = (record { approved = false }",
+            "step it types.Command.Revoke = (it",
+        ),
+    ],
+    "job/both: a late failure frees a running job": [
+        (
+            CODE,
+            "                    if number != tries {\n                        return (self, Effect::Stale);\n                    }\n                    if limit",
+            "                    if limit",
+        ),
+        (
+            SPEC,
+            "cond (not (eqb number tries)) (tries, types.Stage.Running, types.Effect.Stale)\n      (cond (leb limit tries)",
+            "(cond (leb limit tries)",
+        ),
+    ],
+    "job/both: a finished job starts again": [
+        (
+            CODE,
+            "Stage::Finished => (self, Effect::Finished)",
+            "Stage::Finished => (self, Effect::Run(tries))",
+        ),
+        (
+            SPEC,
+            "types.Stage.Finished types.Command.Next = (tries, types.Stage.Finished, types.Effect.Finished)",
+            "types.Stage.Finished types.Command.Next = (tries, types.Stage.Finished, types.Effect.Run tries)",
+        ),
+    ],
+    "agent/both: one yes allows it for ever": [
+        (
+            CODE,
+            "confirmed: false, action }, Effect::Perform",
+            "confirmed, action }, Effect::Perform",
+        ),
+        (
+            SPEC,
+            "(record it { confirmed = false }, types.Effect.Perform wanted)",
+            "(it, types.Effect.Perform wanted)",
+        ),
+    ],
+    "agent/both: a yes counts for another action": [
+        (
+            CODE,
+            "if !confirmed || wanted != action {",
+            "if !confirmed {",
+        ),
+        (
+            SPEC,
+            "cond (not it.confirmed || not (eqb wanted it.action))",
+            "cond (not it.confirmed)",
+        ),
+    ],
+    "agent/both: a stop is ignored": [
+        (
+            CODE,
+            "if stopped {",
+            "if false {",
+        ),
+        (
+            SPEC,
+            "step it command = cond it.stopped",
+            "step it command = cond false",
+        ),
+    ],
     "vow/run forgets the state": [
         (
             "src/lib.rt",

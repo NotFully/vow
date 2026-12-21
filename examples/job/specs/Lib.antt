@@ -1,0 +1,60 @@
+-- What a job has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, leb, not, ℕ, ⊤, ◌+◌, ◌≡◌, ◌≢◌, ◌≤◌
+from Rattle.job.types use Command, Effect, Job, Stage
+use Rattle.job.types as types
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
+
+abbrev pub Valid : Job → Type 0
+Valid job = job.tries ≤ job.limit
+
+abbrev pub start : ℕ → Job
+start limit = record { limit = limit; tries = 0; stage = types.Stage.Waiting }
+
+-- The number of tries so far, the next stage and the answer.
+abbrev pub moves : ℕ → ℕ → Stage → Command → ℕ × Stage × Effect
+moves limit tries types.Stage.Waiting types.Command.Next =
+    cond (leb limit tries) (tries, types.Stage.Failed, types.Effect.GiveUp)
+      (tries + 1, types.Stage.Running, types.Effect.Run (tries + 1))
+moves _ tries types.Stage.Running types.Command.Next = (tries, types.Stage.Running, types.Effect.Busy)
+moves _ tries types.Stage.Finished types.Command.Next = (tries, types.Stage.Finished, types.Effect.Finished)
+moves _ tries types.Stage.Failed types.Command.Next = (tries, types.Stage.Failed, types.Effect.GiveUp)
+moves _ tries types.Stage.Running (types.Command.Done number) =
+    cond (not (eqb number tries)) (tries, types.Stage.Running, types.Effect.Stale)
+      (tries, types.Stage.Finished, types.Effect.Finished)
+moves limit tries types.Stage.Running (types.Command.Failed number) =
+    cond (not (eqb number tries)) (tries, types.Stage.Running, types.Effect.Stale)
+      (cond (leb limit tries) (tries, types.Stage.Failed, types.Effect.GiveUp)
+        (tries, types.Stage.Waiting, types.Effect.Retry))
+moves _ tries stage _ = (tries, stage, types.Effect.Stale)
+
+abbrev pub step : Job → Command → Job × Effect
+step job command =
+    let next = moves job.limit job.tries job.stage command in
+    (record { limit = job.limit; tries = next.0; stage = next.1 }, next.2)
+
+-- What the promises count.
+abbrev pub runs : Effect → ℕ
+runs (types.Effect.Run _) = 1
+runs _ = 0
+
+abbrev pub runs_try : ℕ → Effect → ℕ
+runs_try number (types.Effect.Run other) = cond (eqb other number) 1 0
+runs_try _ _ = 0
+
+abbrev pub runs_other : ℕ → Effect → ℕ
+runs_other number (types.Effect.Run other) = cond (eqb other number) 0 1
+runs_other _ _ = 0
+
+abbrev pub finishes : Effect → ℕ
+finishes types.Effect.Finished = 1
+finishes _ = 0
+
+-- Nobody says that this try is over.
+abbrev pub DoesntEnd : ℕ → Command → Type 0
+DoesntEnd _ types.Command.Next = ⊤
+DoesntEnd number (types.Command.Done other) = other ≢ number
+DoesntEnd number (types.Command.Failed other) = other ≢ number
+
+abbrev pub NotOver : ℕ → List Command → Type 0
+NotOver number = Every (DoesntEnd number)

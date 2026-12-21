@@ -8,22 +8,23 @@
 
 **English** · [Русский](docs/README.ru.md) · [简体中文](docs/README.zh-CN.md) · [Español](docs/README.es.md) · [Português](docs/README.pt-BR.md) · [Deutsch](docs/README.de.md)
 
-`vow` is a library for [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose compiler checks proofs about your code. It is for processes that must keep a promise: orders, refunds, subscriptions, coupons.
+`vow` is a library for [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose compiler checks proofs about your code. It is for processes where something must never happen twice, too often, too late or without permission: bookings, approvals, jobs, payments, the actions of an AI agent.
 
-- The tickets are bought **at most once**, however often the bank repeats itself.
-- **No more money** goes back than was paid.
-- After a cancellation, **no charge is decided** until someone resumes.
+- A seat, a table or a lock has **one holder at a time**, and a hold that is over can't be confirmed.
+- A dangerous action runs **only after a yes**, and once for each yes.
+- A job is tried **at most** five times, and never again once it is done.
+- **No more money** goes back than was paid, however often the bank repeats itself.
 
 You prove that a single step keeps the promise. The library proves that every history of commands keeps it, with repeats, late arrivals and restarts, in any order.
 
 > [!WARNING]
 > This is an experiment. Rattle is a research preview that is unmaintained and unaudited. Don't trust real money to it.
 
-**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
+**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [What it fits](#what-it-fits) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
 
 ## Why
 
-Payment code rarely breaks on the happy path. It breaks when the bank sends the same notification twice, when a cancellation overtakes a payment, or when a server dies right after it asked for a refund. Tests try some of these orders of events. There are always more of them than tests.
+Such code rarely breaks on the happy path. It breaks when a notification comes twice, when a cancellation overtakes a payment, when two customers want the same seat, or when a server dies halfway. Tests try some of these orders of events. There are always more of them than tests.
 
 With `vow` you write the rule down once, as a promise. The compiler then either proves it for every possible order of events, or refuses to build the program and often shows values that break it.
 
@@ -50,7 +51,28 @@ tools/setup.sh
 ./check.sh
 ```
 
-Anthropic publishes no binaries, so `setup.sh` downloads the compiler from [rattleup](https://github.com/mikamika06/rattleup), an unofficial build. It checks the SHA-256 that [several people reported](https://github.com/anthropics/rattle/issues/13) after building the same commit themselves. `check.sh` takes about a minute.
+Anthropic publishes no binaries, so `setup.sh` downloads the compiler from [rattleup](https://github.com/mikamika06/rattleup), an unofficial build. It checks the SHA-256 that [several people reported](https://github.com/anthropics/rattle/issues/13) after building the same commit themselves. `check.sh` takes a few minutes.
+
+## What it fits
+
+Look for a sentence with "never" or "at most" in it, about one thing that has a life of its own.
+
+| Your case | Start from |
+|---|---|
+| A seat, a table, a hotel room for a night, a time with a doctor, a username, a lock on a file | [`booking`](examples/booking) |
+| Goods in a warehouse, tickets without seats, connections, licences | [`stock`](examples/stock) |
+| A deployment, a payout or a deletion that needs approval, access that can be revoked | [`approval`](examples/approval) |
+| A task in a queue, a webhook to deliver, an email to send, anything with retries | [`job`](examples/job) |
+| What an AI agent or a script may spend and do | [`agent`](examples/agent) |
+| A limit on uses: coupons, login codes, invitations, free trials | [`coupon`](examples/coupon) |
+| Something regular that people can stop: billing, newsletters, reminders | [`subscription`](examples/subscription) |
+| Money that comes in and goes back | [`order`](examples/order), [`refund`](examples/refund) |
+
+It doesn't fit everything:
+
+- **"It will happen in the end."** It proves that an email isn't sent twice, and not that it arrives.
+- **Rules about many things at once.** The state can't hold a list yet, so there is one process for each seat, and none for "no more than half of the hall".
+- **Calculations, reports and search.** They have no commands and no promises.
 
 ## Your first process
 
@@ -60,7 +82,7 @@ Let's build a coupon that gives a discount only as often as its limit allows. St
 tools/new.sh promo
 ```
 
-It has three files. In each, you replace the end and keep the beginning. Copy the unusual symbols from here. The finished version is in [`examples/coupon`](examples/coupon).
+It has four files. In each, you replace the end and keep the beginning. Copy the unusual symbols from here. The finished version is in [`examples/coupon`](examples/coupon).
 
 **1. Write the step.** In `src/main.rt`, replace everything below `use vow::Process;` with this and the block after it.
 
@@ -94,7 +116,7 @@ impl Process for State {
 }
 ```
 
-**2. Write the promises**, as the contract of a function. `is` says that the program follows the spec, from the right start. `limited` says that for any limit and any history, the discounts add up to no more than the limit. `main` just tries it once.
+**2. Write the promises**, as the contract of a function. `is` says that the program follows the spec, from the right start. `limited` says that for any limit and any history, the discounts add up to no more than the limit. `main` runs it as a program, in the words of step 5.
 
 ```rust
 /// This holds for every limit and every history.
@@ -106,12 +128,10 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
     vow::run(State { left: limit }, history)
 }
 
+#[unconfined]
+#[partial]
 fn main() -> u8 {
-    let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
-    match out.get(2) {
-        Some(Effect::UsedUp) => 0,
-        _ => 1,
-    }
+    host::serve()
 }
 ```
 
@@ -151,6 +171,30 @@ decide-returns-clause-limited known =
 
 The imports at the top of this file still have the template's names, so change two of them: `notices` → `discounts`, `decide-returns-clause-once-goal` → `decide-returns-clause-limited-goal`.
 
+**5. Give it words**, so that any language can use it. In `src/host.rt`, replace everything below the line that starts with `use crate::`. The library does the rest of the reading and printing.
+
+```rust
+fn start(line: &str) -> Option<u32> {
+    line.strip_prefix("coupon ")?.parse().ok()
+}
+
+fn command(line: &str) -> Option<Command> {
+    if line == "use" { Some(Command::Use) } else { None }
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Discount => String::from("discount"),
+        Effect::UsedUp => String::from("used_up"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |limit, history| decide(limit, history), show)
+}
+```
+
 | You typed | It means |
 |---|---|
 | `ensures` | What holds whenever the function returns |
@@ -161,11 +205,11 @@ The imports at the top of this file still have the template's names, so change t
 | `known.run.ensures.value` | What the contract of `vow::run` promised about this call |
 | `at_most` | The library's theorem, which goes from one step to every history |
 
-Now build it, and run it:
+Now build it, and ask it about three uses of a coupon with a limit of 2:
 
 ```sh
 tools/build.py examples/promo
-bin/promo && echo works
+printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 ```
 
 **Then break it.** Let a use cost nothing, by writing `left: self.left` in the code and `left = state.left` in the spec. The two still agree, but the promise is gone, and the build fails. Shortened:
@@ -191,6 +235,8 @@ It found the case itself: one use is left, a discount is given, and one use is s
 | The same in any part of the history | `within` | The same, and a limit on what can be left |
 | Silence after a command | `silent` | The command starts the silence, and no allowed command breaks it |
 | Silence until a command | `until` | The same, from the start |
+| Silence after an answer, such as "it is yours" | `since` | The answer starts the silence, and no allowed command breaks it |
+| The same two, to the end of the history | `for_good`, `onward` | The same |
 | Later commands never change earlier answers | `earlier` | Nothing: it holds for every process |
 | A restart changes nothing | `resumes` | Nothing: it holds for every process |
 
@@ -201,6 +247,11 @@ They are in [`Promises.antt`](vow/lemmas/Promises.antt), with comments. The code
 | Example | What is proved |
 |---|---|
 | [`coupon`](examples/coupon) | A code gives a discount no more often than its limit allows. |
+| [`booking`](examples/booking) | One customer at a time holds it, until the deadline that they were told. A hold that is over can't be confirmed. It is booked once, and once more for each release. |
+| [`stock`](examples/stock) | In any part of the history no more is given than there is, plus what comes back. |
+| [`approval`](examples/approval) | It runs only after a yes, and once for each. Two clicks on "approve" allow it once, and nothing runs after a revocation. |
+| [`job`](examples/job) | One worker at a time has it. It starts at most as often as its limit, and never again once it is done. |
+| [`agent`](examples/agent) | It never spends more than its budget. Each dangerous action needs its own yes, every time. After a stop it does nothing. |
 | [`order`](examples/order) | Tickets are bought at most once, and each refund is sent at most once. Refunds never exceed the price or what the bank reported as paid, and nothing is bought or returned before a payment of the right amount. A cancellation before that is final. |
 | [`subscription`](examples/subscription) | Each period is charged at most once, and none between a cancellation and the next resume. |
 | [`refund`](examples/refund) | The bank is asked at most once for each try, and a new try needs a person's word that the last one sent no money. It is never asked before the ticket's provider agrees. |
@@ -209,7 +260,7 @@ To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.
 
 ## Using it from your service
 
-`order`, `subscription` and `refund` are also programs that read commands as text and print effects, so any language can call them. There is a small [Python client](python/vow_client.py):
+Each process is also a program that reads commands as text and prints effects, so any language can call it. There is a small [Python client](python/vow_client.py):
 
 ```python
 from vow_client import Core
@@ -260,7 +311,7 @@ def refund(journal, ticket, price, provider, bank):
 - **The text around the core.** `host.rt` is proved memory safe. That it reads and prints the right thing is only tested.
 - **Rattle.** You trust its front end, its proof checker and its model of x86, which [have known holes](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), and here also the prebuilt compiler and its recorded proofs of the standard library.
 
-The examples are small on purpose. An order paid in parts goes to a person. A billing period that arrives after a later one is given up. A resume that is delivered late resumes the subscription, unless its source is known.
+The examples are small on purpose. An order paid in parts goes to a person. A billing period that arrives after a later one is given up. A resume that is delivered late resumes the subscription, unless its source is known. Times are what the host says they are, and a worker that the host has given up on may still be at it while the next one starts.
 
 ## FAQ
 
@@ -274,7 +325,7 @@ The examples are small on purpose. An order paid in parts goes to a person. A bi
 
 **Why not just write tests?** Do both. Even random tests check some histories. A proof covers all of them, but only for what you promised.
 
-**How do I call my own process from Python?** Copy `src/host.rt` from [`examples/subscription`](examples/subscription), change the words that it reads and prints, and call it from `main` as that example does.
+**How do I call my own process from Python?** Build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
 
 **Is it fast?** A call from Python takes about a millisecond, most of it to start the program. Each call replays the whole history, so this suits an order with dozens of commands and not a log with millions.
 

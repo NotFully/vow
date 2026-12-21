@@ -1,0 +1,35 @@
+-- What an action that needs approval has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, false, true, ℕ, ⊤
+from Rattle.approval.types use Approval, Command, Effect
+use Rattle.approval.types as types
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
+
+abbrev pub Valid : Approval → Type 0
+Valid _ = ⊤
+
+abbrev pub start : Approval
+start = record { approved = false }
+
+abbrev pub step : Approval → Command → Approval × Effect
+step _ types.Command.Approve = (record { approved = true }, types.Effect.Approved)
+step _ types.Command.Revoke = (record { approved = false }, types.Effect.Revoked)
+step it types.Command.Run =
+    cond it.approved (record { approved = false }, types.Effect.Execute) (it, types.Effect.Refused)
+
+-- What the promises count, in the answers and in the commands.
+abbrev pub executes : Effect → ℕ
+executes types.Effect.Execute = 1
+executes _ = 0
+
+abbrev pub approves : Command → ℕ
+approves types.Command.Approve = 1
+approves _ = 0
+
+-- Nobody approves it in this part of the history.
+abbrev pub IsntApproval : Command → Type 0
+IsntApproval types.Command.Approve = ⊥
+IsntApproval _ = ⊤
+
+abbrev pub NotApproved : List Command → Type 0
+NotApproved = Every IsntApproval

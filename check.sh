@@ -5,10 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 [ $# = 0 ] || [ "$*" = --full ] || { echo "usage: ./check.sh [--full]" >&2; exit 2; }
 tools/build.py --library-only --fresh
-for example in coupon order subscription refund; do
-  tools/build.py "examples/$example"
+for example in examples/*; do
+  tools/build.py "$example"
 done
-bin/coupon
 python3 tests/test_programs.py
 python3 python/example_host.py
 python3 tests/test_hosts.py

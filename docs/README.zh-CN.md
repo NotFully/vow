@@ -8,22 +8,23 @@
 
 [English](../README.md) · [Русский](README.ru.md) · **简体中文** · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md)
 
-`vow` 是一个用于 [Rattle](https://github.com/anthropics/rattle) 的库。Rattle 是 Anthropic 推出的类 Rust 语言，它的编译器会检查关于代码的证明。`vow` 面向必须信守承诺的流程：订单、退款、订阅、优惠码。
+`vow` 是一个用于 [Rattle](https://github.com/anthropics/rattle) 的库。Rattle 是 Anthropic 推出的类 Rust 语言，它的编译器会检查关于代码的证明。`vow` 面向这样的流程：某件事绝不能发生两次、过于频繁、为时过晚或未经许可，例如预订、审批、任务、支付，以及 AI 智能体的操作。
 
-- 无论银行重复通知多少次，票**最多只买一次**。
-- 退回的钱**不会多于**已支付的钱。
-- 取消之后，在有人恢复订阅之前**不会再决定扣款**。
+- 一个座位、一张餐桌或一把锁**同一时刻只有一个持有者**，过期的预留无法确认。
+- 危险操作**只有在获得同意后**才会执行，每次同意只执行一次。
+- 一个任务**最多**尝试五次，完成后绝不会再次启动。
+- 无论银行重复通知多少次，退回的钱都**不会多于**已支付的钱。
 
 你只需证明单独一步遵守承诺。库会证明任何命令历史都遵守它，无论是重复、迟到还是重启，也无论顺序如何。
 
 > [!WARNING]
 > 这是一个实验。Rattle 是研究预览版，无人维护，也未经审计。请不要把真实资金交给它。
 
-**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
+**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [适用范围](#适用范围) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
 
 ## 为什么
 
-支付代码很少在一切顺利时出错。出错的时候，往往是银行把同一条通知发了两次，是取消抢在了付款之前，或者是服务器刚发出退款请求就崩溃了。测试只能尝试其中一部分事件顺序，而可能的顺序总比测试多。
+这类代码很少在一切顺利时出错。出错的时候，往往是通知来了两次，是取消抢在了付款之前，是两位顾客想要同一个座位，或者是服务器中途崩溃了。测试只能尝试其中一部分事件顺序，而可能的顺序总比测试多。
 
 使用 `vow`，你把规则作为承诺写下一次。编译器要么证明它对任何事件顺序都成立，要么拒绝构建程序，并且常常会给出使它失效的具体数值。
 
@@ -50,7 +51,28 @@ tools/setup.sh
 ./check.sh
 ```
 
-Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](https://github.com/mikamika06/rattleup) 下载非官方构建的编译器，并核对其 SHA-256。[多位用户](https://github.com/anthropics/rattle/issues/13)自行构建同一提交后报告了相同的值。`check.sh` 大约需要一分钟。
+Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](https://github.com/mikamika06/rattleup) 下载非官方构建的编译器，并核对其 SHA-256。[多位用户](https://github.com/anthropics/rattle/issues/13)自行构建同一提交后报告了相同的值。`check.sh` 需要几分钟。
+
+## 适用范围
+
+请寻找含有“绝不”或“最多”的句子，它说的是一件有自己生命周期的事物。
+
+| 你的场景 | 从哪里开始 |
+|---|---|
+| 座位、餐桌、某一晚的酒店房间、门诊时段、用户名、文件锁 | [`booking`](../examples/booking) |
+| 仓库里的货物、不对号的门票、连接数、许可证 | [`stock`](../examples/stock) |
+| 需要审批的部署、付款或删除，可以撤销的访问权限 | [`approval`](../examples/approval) |
+| 队列中的任务、待投递的 webhook、待发送的邮件，以及一切需要重试的事 | [`job`](../examples/job) |
+| AI 智能体或脚本可以花费多少、可以做什么 | [`agent`](../examples/agent) |
+| 使用次数限制：优惠码、登录验证码、邀请、免费试用 | [`coupon`](../examples/coupon) |
+| 人们可以停止的定期事项：扣款、邮件订阅、提醒 | [`subscription`](../examples/subscription) |
+| 收进来又退回去的钱 | [`order`](../examples/order)、[`refund`](../examples/refund) |
+
+它并不适用于一切：
+
+- **“最终一定会发生。”** 它证明邮件不会发送两次，而不是邮件一定送达。
+- **同时涉及许多事物的规则。** 状态暂时不能存放列表，因此每个座位对应一个流程，而“不超过半个大厅”这样的规则无法表达。
+- **计算、报表和搜索。** 它们既没有命令，也没有承诺。
 
 ## 第一个流程
 
@@ -60,7 +82,7 @@ Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](http
 tools/new.sh promo
 ```
 
-模板有三个文件。每个文件都保留开头，替换结尾。特殊符号请直接从这里复制。完成后的版本在 [`examples/coupon`](../examples/coupon)。
+模板有四个文件。每个文件都保留开头，替换结尾。特殊符号请直接从这里复制。完成后的版本在 [`examples/coupon`](../examples/coupon)。
 
 **1. 编写步骤。** 在 `src/main.rt` 中，把 `use vow::Process;` 以下的全部内容替换为下面这一段和它之后的一段。
 
@@ -94,7 +116,7 @@ impl Process for State {
 }
 ```
 
-**2. 写下承诺**，作为函数的契约。`is` 表示程序遵循规约，并从正确的状态开始。`limited` 表示：对任何上限和任何历史，折扣总次数都不超过上限。`main` 只是试运行一次。
+**2. 写下承诺**，作为函数的契约。`is` 表示程序遵循规约，并从正确的状态开始。`limited` 表示：对任何上限和任何历史，折扣总次数都不超过上限。`main` 把它作为程序运行，所用的词在第 5 步给出。
 
 ```rust
 /// This holds for every limit and every history.
@@ -106,12 +128,10 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
     vow::run(State { left: limit }, history)
 }
 
+#[unconfined]
+#[partial]
 fn main() -> u8 {
-    let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
-    match out.get(2) {
-        Some(Effect::UsedUp) => 0,
-        _ => 1,
-    }
+    host::serve()
 }
 ```
 
@@ -151,6 +171,30 @@ decide-returns-clause-limited known =
 
 该文件开头的导入仍是模板中的名称，需要修改其中两个：`notices` → `discounts`, `decide-returns-clause-once-goal` → `decide-returns-clause-limited-goal`。
 
+**5. 为它定义词汇**，让任何语言都能使用它。在 `src/host.rt` 中，替换以 `use crate::` 开头的那一行以下的全部内容。其余的读取和输出由库完成。
+
+```rust
+fn start(line: &str) -> Option<u32> {
+    line.strip_prefix("coupon ")?.parse().ok()
+}
+
+fn command(line: &str) -> Option<Command> {
+    if line == "use" { Some(Command::Use) } else { None }
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Discount => String::from("discount"),
+        Effect::UsedUp => String::from("used_up"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |limit, history| decide(limit, history), show)
+}
+```
+
 | 你输入的内容 | 含义 |
 |---|---|
 | `ensures` | 函数每次返回时都成立的事实 |
@@ -161,11 +205,11 @@ decide-returns-clause-limited known =
 | `known.run.ensures.value` | `vow::run` 的契约对这次调用所作的保证 |
 | `at_most` | 库中的定理，它把一步推广到所有历史 |
 
-现在构建并运行：
+现在构建它，并询问上限为 2 的优惠码被使用三次会怎样：
 
 ```sh
 tools/build.py examples/promo
-bin/promo && echo works
+printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 ```
 
 **然后弄坏它。** 让使用不消耗次数：在代码中写 `left: self.left`，在规约中写 `left = state.left`。两者仍然一致，但承诺已被破坏，构建失败。节选如下：
@@ -191,6 +235,8 @@ bin/promo && echo works
 | 在历史的任何一段中同样成立 | `within` | 同上，并给出剩余量的上限 |
 | 某命令之后保持沉默 | `silent` | 该命令开启沉默，允许的命令都不会打破它 |
 | 某命令之前保持沉默 | `until` | 同上，但从一开始就沉默 |
+| 某个回答之后保持沉默，例如“它归你了” | `since` | 该回答开启沉默，允许的命令都不会打破它 |
+| 同上两项，但一直持续到历史结束 | `for_good`、`onward` | 同上 |
 | 后来的命令不会改变先前的回答 | `earlier` | 无需证明：它对所有流程成立 |
 | 重启不改变任何结果 | `resumes` | 无需证明：它对所有流程成立 |
 
@@ -201,6 +247,11 @@ bin/promo && echo works
 | 示例 | 证明了什么 |
 |---|---|
 | [`coupon`](../examples/coupon) | 一个优惠码给出折扣的次数不超过其上限。 |
+| [`booking`](../examples/booking) | 同一时刻只有一位顾客持有它，直到告知的期限为止。过期的预留无法确认。它只会被订出一次，每次释放后可再订一次。 |
+| [`stock`](../examples/stock) | 在历史的任何一段中，发出的数量都不超过现有数量加上归还的数量。 |
+| [`approval`](../examples/approval) | 只有在获得同意后才会执行，每次同意执行一次。连点两次“同意”也只允许一次，撤销之后什么都不会执行。 |
+| [`job`](../examples/job) | 同一时刻只有一个工作进程持有它。启动次数不超过上限，完成后绝不会再次启动。 |
+| [`agent`](../examples/agent) | 它的花费绝不超过预算。每个危险操作每次都需要单独的同意。停止之后它什么也不做。 |
 | [`order`](../examples/order) | 票最多买一次，每笔退款最多发送一次。退款既不超过价格，也不超过银行报告的已付金额，并且在收到金额正确的付款之前，既不会买票也不会退款。在此之前的取消是最终的。 |
 | [`subscription`](../examples/subscription) | 每个周期最多扣款一次，从取消到下一次恢复之间没有扣款。 |
 | [`refund`](../examples/refund) | 每次尝试最多向银行请求一次，而新的尝试需要有人确认上一次没有转出钱。在票务供应商同意之前绝不会请求。 |
@@ -209,7 +260,7 @@ bin/promo && echo works
 
 ## 在你的服务中使用
 
-`order`、`subscription` 和 `refund` 同时也是程序，它们以文本读取命令并输出动作，因此任何语言都能调用。这里有一个小巧的 [Python 客户端](../python/vow_client.py)：
+每个流程同时也是一个程序，它以文本读取命令并输出动作，因此任何语言都能调用。这里有一个小巧的 [Python 客户端](../python/vow_client.py)：
 
 ```python
 from vow_client import Core
@@ -260,7 +311,7 @@ def refund(journal, ticket, price, provider, bank):
 - **核心外围的文本处理。** `host.rt` 只被证明是内存安全的。读取和输出是否正确，仅由测试检查。
 - **Rattle 本身。** 你需要信任它的前端、证明检查器和 x86 模型，而它们[存在已知漏洞](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)。在这里还需要信任预编译的编译器及其附带的标准库证明记录。
 
-这些示例有意保持简单。分期支付的订单会转交人工处理。晚于后续周期到达的周期会被放弃。迟到的恢复命令会恢复订阅，除非它的来源已经出现过。
+这些示例有意保持简单。分期支付的订单会转交人工处理。晚于后续周期到达的周期会被放弃。迟到的恢复命令会恢复订阅，除非它的来源已经出现过。时间以宿主所说的为准，而宿主已放弃等待的工作进程，在下一个开始时可能仍在运行。
 
 ## 常见问题
 
@@ -274,7 +325,7 @@ def refund(journal, ticket, price, provider, bank):
 
 **为什么不直接写测试？** 两者都要。即使是随机测试，也只检查一部分历史。证明覆盖所有历史，但仅限于你承诺的内容。
 
-**如何从 Python 调用我自己的流程？** 从 [`examples/subscription`](../examples/subscription) 复制 `src/host.rt`，修改它读取和输出的词，然后像该示例那样在 `main` 中调用它。
+**如何从 Python 调用我自己的流程？** 构建它，然后写 `Core("promo").decide("coupon 2", ["use"])`。所用的词就是它的 `src/host.rt` 中定义的词。
 
 **速度快吗？** 从 Python 调用一次约需一毫秒，大部分时间用于启动程序。每次调用都会重放整个历史，因此它适合有几十条命令的订单，而不适合有数百万条记录的日志。
 

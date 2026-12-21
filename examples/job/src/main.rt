@@ -1,0 +1,114 @@
+//! One task for many workers: an email to send, a file to convert, a call to retry. One worker at a time has it,
+//! it is tried so often and no more, and once it is finished nobody starts it again.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// A worker is free and asks for it.
+    Next,
+    /// The try with this number did it.
+    Done(u64),
+    /// The try with this number failed, or the host has given up waiting for it.
+    Failed(u64),
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    /// Do it. This is the try with this number, from 1.
+    Run(u64),
+    /// A worker is at it.
+    Busy,
+    Finished,
+    /// It failed, and may be tried again.
+    Retry,
+    /// It failed as often as it may. A person has to look.
+    GiveUp,
+    /// This was about a try that is over, so it changes nothing.
+    Stale,
+}
+
+#[derive(Clone, Copy)]
+pub enum Stage { Waiting, Running, Finished, Failed }
+
+#[derive(Clone, Copy)]
+pub struct Job { limit: u64, tries: u64, stage: Stage }
+
+impl Process for Job {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Job, Effect) {
+        let Job { limit, tries, stage } = self;
+        match command {
+            Command::Next => match stage {
+                Stage::Waiting => {
+                    if limit <= tries {
+                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp);
+                    }
+                    (Job { limit, tries: tries + 1, stage: Stage::Running }, Effect::Run(tries + 1))
+                }
+                Stage::Running => (self, Effect::Busy),
+                Stage::Finished => (self, Effect::Finished),
+                Stage::Failed => (self, Effect::GiveUp),
+            },
+            Command::Done(number) => match stage {
+                Stage::Running => {
+                    if number != tries {
+                        return (self, Effect::Stale);
+                    }
+                    (Job { limit, tries, stage: Stage::Finished }, Effect::Finished)
+                }
+                _ => (self, Effect::Stale),
+            },
+            Command::Failed(number) => match stage {
+                Stage::Running => {
+                    if number != tries {
+                        return (self, Effect::Stale);
+                    }
+                    if limit <= tries {
+                        return (Job { limit, tries, stage: Stage::Failed }, Effect::GiveUp);
+                    }
+                    (Job { limit, tries, stage: Stage::Waiting }, Effect::Retry)
+                }
+                _ => (self, Effect::Stale),
+            },
+        }
+    }
+}
+
+#[total]
+pub fn run(limit: u64, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start limit) history.now }
+    ensures limited { specs.total specs.runs result ≤ limit }
+    ensures each_try_once { (number : ℕ) → specs.total (specs.runs_try number) result ≤ 1 }
+    // From the start of a try until it is said to be over, nobody else starts.
+    ensures alone {
+        (number : ℕ) (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Next ∷ during) ++ after)
+        → specs.total (specs.runs_try number) (specs.part before [ types.Command.Next ] result) ≡ 1
+        → specs.NotOver number during
+        → specs.total (specs.runs_other number) (specs.part before (types.Command.Next ∷ during) result) ≡ 0
+    }
+    // Once a try is accepted as done, nothing starts again.
+    ensures finished {
+        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ (types.Command.Done number ∷ after)
+        → specs.total specs.finishes (specs.part before [ types.Command.Done number ] result) ≡ 1
+        → specs.total specs.runs (drop (length before) result) ≡ 0
+    }
+{
+    vow::run(Job { limit, tries: 0, stage: Stage::Waiting }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    host::serve()
+}

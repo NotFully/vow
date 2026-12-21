@@ -1,51 +1,32 @@
-//! Text in, text out. It is proved safe, and what it prints is only tested.
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
 
 #![dialect(Rust)]
 
-use std::io::{self, BufRead, Write};
 use crate::{bill, Command, Effect};
+
+fn start(line: &str) -> Option<()> {
+    if line == "subscription" { Some(()) } else { None }
+}
 
 fn command(line: &str) -> Option<Command> {
     match line {
         "cancel" => Some(Command::Cancel),
         "resume" => Some(Command::Resume),
-        _ => line.strip_prefix("due ")?.parse::<u32>().ok().map(Command::Due),
+        _ => Some(Command::Due(line.strip_prefix("due ")?.parse().ok()?)),
     }
 }
 
-/// Each history is `subscription`, its commands, and an empty line.
-#[unconfined]
-pub fn serve() -> io::Result<u8> {
-    let mut out = String::new();
-    let mut started = false;
-    let mut history: Vec<Command> = Vec::new();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.is_empty() {
-            if !started { return Ok(2); }
-            for effect in bill(&history) {
-                match effect {
-                    Effect::Charge(period) => out.push_str(&format!("charge {}\n", period)),
-                    Effect::Past => out.push_str("past\n"),
-                    Effect::Inactive => out.push_str("inactive\n"),
-                    Effect::Cancelled => out.push_str("cancelled\n"),
-                    Effect::Resumed => out.push_str("resumed\n"),
-                }
-            }
-            out.push_str("\n");
-            started = false;
-            history = Vec::new();
-        } else if !started {
-            if line != "subscription" { return Ok(2); }
-            started = true;
-        } else {
-            match command(&line) {
-                Some(it) => history.push(it),
-                None => return Ok(2),
-            }
-        }
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Charge(period) => format!("charge {}", period),
+        Effect::Past => String::from("past"),
+        Effect::Inactive => String::from("inactive"),
+        Effect::Cancelled => String::from("cancelled"),
+        Effect::Resumed => String::from("resumed"),
     }
-    if started { return Ok(2); }
-    io::stdout().write_all(out.as_bytes())?;
-    Ok(0)
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |(), history| bill(history), show)
 }

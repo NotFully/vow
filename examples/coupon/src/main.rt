@@ -2,6 +2,8 @@
 
 #![targets("x86_64-linux")]
 
+mod host;
+
 use vow::Process;
 
 #[derive(Clone, Copy)]
@@ -41,10 +43,8 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
     vow::run(State { left: limit }, history)
 }
 
+#[unconfined]
+#[partial]
 fn main() -> u8 {
-    let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
-    match out.get(2) {
-        Some(Effect::UsedUp) => 0,
-        _ => 1,
-    }
+    host::serve()
 }

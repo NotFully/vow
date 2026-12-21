@@ -1,0 +1,25 @@
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
+
+#![dialect(Rust)]
+
+use crate::{decide, Command, Effect};
+
+fn start(line: &str) -> Option<()> {
+    if line == "NAME" { Some(()) } else { None }
+}
+
+fn command(line: &str) -> Option<Command> {
+    if line == "send" { Some(Command::Send) } else { None }
+}
+
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Notice => String::from("notice"),
+        Effect::SentBefore => String::from("sent_before"),
+    }
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |(), history| decide(history), show)
+}

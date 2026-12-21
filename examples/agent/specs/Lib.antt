@@ -1,0 +1,52 @@
+-- What the guard of an agent has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, false, ltb, not, true, ℕ, ⊤, ◌-◌, ◌||◌, ◌≢◌
+from Rattle.agent.types use Command, Effect, Guard
+use Rattle.agent.types as types
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
+
+abbrev pub Valid : Guard → Type 0
+Valid _ = ⊤
+
+abbrev pub start : ℕ → Guard
+start budget = record { left = budget; stopped = false; confirmed = false; action = 0 }
+
+abbrev pub running : Guard → Command → Guard × Effect
+running it (types.Command.Spend cost) =
+    cond (ltb it.left cost) (it, types.Effect.OverBudget) (record it { left = it.left - cost }, types.Effect.Allow cost)
+running it (types.Command.Act wanted) =
+    cond (not it.confirmed || not (eqb wanted it.action)) (it, types.Effect.AskPerson wanted)
+      (record it { confirmed = false }, types.Effect.Perform wanted)
+running it (types.Command.Confirm allowed) =
+    (record it { confirmed = true; action = allowed }, types.Effect.Confirmed allowed)
+running it types.Command.Stop = (record it { stopped = true }, types.Effect.Stopped)
+
+abbrev pub step : Guard → Command → Guard × Effect
+step it command = cond it.stopped (it, types.Effect.Stopped) (running it command)
+
+-- What the promises count, in the answers and in the commands.
+abbrev pub allowed : Effect → ℕ
+allowed (types.Effect.Allow cost) = cost
+allowed _ = 0
+
+abbrev pub performs : ℕ → Effect → ℕ
+performs action (types.Effect.Perform other) = cond (eqb other action) 1 0
+performs _ _ = 0
+
+-- Whether it lets the agent do anything at all.
+abbrev pub does : Effect → ℕ
+does (types.Effect.Allow _) = 1
+does (types.Effect.Perform _) = 1
+does _ = 0
+
+abbrev pub confirms : ℕ → Command → ℕ
+confirms action (types.Command.Confirm other) = cond (eqb other action) 1 0
+confirms _ _ = 0
+
+-- No person has allowed this action yet.
+abbrev pub DoesntConfirm : ℕ → Command → Type 0
+DoesntConfirm action (types.Command.Confirm other) = other ≢ action
+DoesntConfirm _ _ = ⊤
+
+abbrev pub NotConfirmed : ℕ → List Command → Type 0
+NotConfirmed action = Every (DoesntConfirm action)

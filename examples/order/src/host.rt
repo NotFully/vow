@@ -1,9 +1,12 @@
-//! Text in, text out. It is proved safe, and what it prints is only tested.
+//! The words that this program reads and prints. They are proved safe, and only tested to be right.
 
 #![dialect(Rust)]
 
-use std::io::{self, BufRead, Write};
 use crate::{settle, Command, Effect};
+
+fn start(line: &str) -> Option<u64> {
+    line.strip_prefix("order ")?.parse().ok()
+}
 
 fn command(line: &str) -> Option<Command> {
     if line == "cancel" {
@@ -11,46 +14,24 @@ fn command(line: &str) -> Option<Command> {
     }
     if let Some(rest) = line.strip_prefix("refund ") {
         let (number, amount) = rest.split_once(' ')?;
-        return Some(Command::Refund(number.parse::<u64>().ok()?, amount.parse::<u64>().ok()?));
+        return Some(Command::Refund(number.parse().ok()?, amount.parse().ok()?));
     }
     let (payment, amount) = line.strip_prefix("pay ")?.split_once(' ')?;
-    Some(Command::Pay(payment.parse::<u64>().ok()?, amount.parse::<u64>().ok()?))
+    Some(Command::Pay(payment.parse().ok()?, amount.parse().ok()?))
 }
 
-/// Each history is `order DUE`, its commands, and an empty line.
-#[unconfined]
-pub fn serve() -> io::Result<u8> {
-    let mut out = String::new();
-    let mut due: Option<u64> = None;
-    let mut history: Vec<Command> = Vec::new();
-    for line in io::stdin().lock().lines() {
-        let line = line?;
-        if line.is_empty() {
-            let Some(price) = due else { return Ok(2) };
-            for effect in settle(price, &history) {
-                match effect {
-                    Effect::Issue => out.push_str("issue\n"),
-                    Effect::SendBack(number, amount) => out.push_str(&format!("send_back {} {}\n", number, amount)),
-                    Effect::Review(payment) => out.push_str(&format!("review {}\n", payment)),
-                    Effect::Cancelled => out.push_str("cancelled\n"),
-                    Effect::Repeat => out.push_str("repeat\n"),
-                    Effect::Refused => out.push_str("refused\n"),
-                }
-            }
-            out.push_str("\n");
-            due = None;
-            history = Vec::new();
-        } else if due.is_none() {
-            due = line.strip_prefix("order ").and_then(|price| price.parse::<u64>().ok());
-            if due.is_none() { return Ok(2); }
-        } else {
-            match command(&line) {
-                Some(it) => history.push(it),
-                None => return Ok(2),
-            }
-        }
+fn show(effect: Effect) -> String {
+    match effect {
+        Effect::Issue => String::from("issue"),
+        Effect::SendBack(number, amount) => format!("send_back {} {}", number, amount),
+        Effect::Review(payment) => format!("review {}", payment),
+        Effect::Cancelled => String::from("cancelled"),
+        Effect::Repeat => String::from("repeat"),
+        Effect::Refused => String::from("refused"),
     }
-    if due.is_some() { return Ok(2); }
-    io::stdout().write_all(out.as_bytes())?;
-    Ok(0)
+}
+
+#[unconfined]
+pub fn serve() -> u8 {
+    vow::text::serve(start, command, |due, history| settle(due, history), show)
 }

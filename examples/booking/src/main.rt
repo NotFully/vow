@@ -1,0 +1,146 @@
+//! A booking of one thing: a seat, a table, a room for a night, a time with a doctor, a name, a lock.
+//! One customer at a time holds it, until a deadline, and may confirm it before then.
+
+#![targets("x86_64-linux")]
+
+mod host;
+
+use vow::Process;
+
+/// Customers are numbers, and so are times, in any unit. The host says what time it is.
+#[derive(Clone, Copy)]
+pub enum Command {
+    /// Who, the time now, and until when.
+    Hold(u64, u64, u64),
+    /// Who, and the time now.
+    Confirm(u64, u64),
+    /// Who gives it back, whether held or booked.
+    Release(u64),
+}
+
+#[derive(Clone, Copy)]
+pub enum Effect {
+    /// This customer holds it, until this time.
+    Holds(u64, u64),
+    /// Somebody else has it.
+    Busy,
+    /// It is this customer's for good, or until they release it.
+    Booked(u64),
+    /// This customer had booked it before.
+    Repeat,
+    /// The customer doesn't hold it, or no longer.
+    Refused,
+    Freed,
+}
+
+#[derive(Clone, Copy)]
+pub enum Stage {
+    Free,
+    Held(u64, u64),
+    Taken(u64),
+}
+
+#[derive(Clone, Copy)]
+pub struct Booking { stage: Stage }
+
+impl Process for Booking {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (Booking, Effect) {
+        match command {
+            Command::Hold(who, now, until) => {
+                if until <= now {
+                    return (self, Effect::Refused);
+                }
+                match self.stage {
+                    Stage::Free => (Booking { stage: Stage::Held(who, until) }, Effect::Holds(who, until)),
+                    Stage::Held(holder, end) => {
+                        if holder == who {
+                            // Asking again never shortens a hold.
+                            let later = if end < until { until } else { end };
+                            return (Booking { stage: Stage::Held(who, later) }, Effect::Holds(who, later));
+                        }
+                        if now < end {
+                            return (self, Effect::Busy);
+                        }
+                        (Booking { stage: Stage::Held(who, until) }, Effect::Holds(who, until))
+                    }
+                    Stage::Taken(owner) => {
+                        if owner == who {
+                            return (self, Effect::Repeat);
+                        }
+                        (self, Effect::Busy)
+                    }
+                }
+            }
+            Command::Confirm(who, now) => match self.stage {
+                Stage::Free => (self, Effect::Refused),
+                Stage::Held(holder, end) => {
+                    if holder != who || end <= now {
+                        return (self, Effect::Refused);
+                    }
+                    (Booking { stage: Stage::Taken(who) }, Effect::Booked(who))
+                }
+                Stage::Taken(owner) => {
+                    if owner == who {
+                        return (self, Effect::Repeat);
+                    }
+                    (self, Effect::Refused)
+                }
+            },
+            Command::Release(who) => {
+                let holder = match self.stage {
+                    Stage::Free => return (self, Effect::Refused),
+                    Stage::Held(holder, _) => holder,
+                    Stage::Taken(owner) => owner,
+                };
+                if holder != who {
+                    return (self, Effect::Refused);
+                }
+                (Booking { stage: Stage::Free }, Effect::Freed)
+            }
+        }
+    }
+}
+
+#[total]
+pub fn book(history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step specs.start history.now }
+    // In any part of the history it is booked once, and once more for each release in that part.
+    ensures once {
+        (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.total specs.books (specs.part before during result) ≤ 1 + specs.total specs.releases during
+    }
+    // Who was told that they hold it has it to themselves until then, unless they release it.
+    ensures held {
+        (who now until : ℕ) (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Hold who now until ∷ during) ++ after)
+        → specs.total (specs.holds who) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
+        → specs.Undisturbed who until during
+        → specs.total (specs.gives_others who) (specs.part before (types.Command.Hold who now until ∷ during) result) ≡ 0
+    }
+    // So has who booked it.
+    ensures booked {
+        (who now : ℕ) (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Confirm who now ∷ during) ++ after)
+        → specs.total (specs.books_for who) (specs.part before [ types.Command.Confirm who now ] result) ≡ 1
+        → specs.Kept who during
+        → specs.total (specs.gives_others who) (specs.part before (types.Command.Confirm who now ∷ during) result) ≡ 0
+    }
+    // A hold that is over can't be confirmed.
+    ensures expired {
+        (who end : ℕ) → specs.Late who end history.now → specs.total (specs.books_for who) result ≡ 0
+    }
+{
+    vow::run(Booking { stage: Stage::Free }, history)
+}
+
+#[unconfined]
+#[partial]
+fn main() -> u8 {
+    host::serve()
+}

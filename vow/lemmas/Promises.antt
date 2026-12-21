@@ -13,6 +13,11 @@ abbrev pub Every : {C : Type 0} → (C → Type 0) → List C → Type 0
 Every _ [] = ⊤
 Every Is (command ∷ rest) = Is command × Every Is rest
 
+-- For a promise that no later command ends.
+pub always : {C : Type 0} (history : List C) → Every (λ _. ⊤) history
+always [] = tt
+always (_ ∷ rest) = (tt, always rest)
+
 -- The part of the answer that belongs to `segment`, in a history that has `before` in front of it.
 abbrev pub part : {C E : Type 0} → (before segment : List C) → List E → List E
 part before segment out = take (length segment) (drop (length before) out)
@@ -141,6 +146,52 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
         let now = stops here fine in
         ap (total spends) (segment step state before (stop ∷ during) after)
         ∙ omega (now.1, still stays hushed (step here stop).0 during (stays here stop fine) now.0 every)
+
+    -- This command makes a state quiet if it gets a certain answer, such as "it is yours".
+    abbrev pub Opens : (grants : E → ℕ) → C → Type 0
+    Opens grants command =
+        (state : S) → valid state → grants (step state command).1 ≡ 1
+        → quiet (step state command).0 × (spends (step state command).1 ≡ 0)
+
+    -- Silence from an answer on, for as long as only allowed commands came, whatever comes `after`.
+    pub since : Stays → (grants : E → ℕ) (command : C) → Opens grants command → Hushed
+        → (state : S) (before during after : List C) → valid state
+        → total grants (part before [ command ] (effects step state (before ++ ((command ∷ during) ++ after)))) ≡ 1
+        → Every allowed during
+        → total spends (part before (command ∷ during) (effects step state (before ++ ((command ∷ during) ++ after)))) ≡ 0
+    since stays grants command opens hushed state before during after ok granted every =
+        let here = replay step state before in
+        let fine = replay_valid stays state before ok in
+        let answer : grants (step here command).1 ≡ 1 =
+            omega (ap (total grants) (segment step state before [ command ] (during ++ after)), granted) in
+        let now = opens here fine answer in
+        ap (total spends) (segment step state before (command ∷ during) after)
+        ∙ omega (now.1, still stays hushed (step here command).0 during (stays here command fine) now.0 every)
+
+    -- The same two, to the end of the history: silence from `stop` on, and silence from an answer on.
+    pub for_good : Stays → (stop : C) → Stops stop → Hushed
+        → (state : S) (before after : List C) → valid state → Every allowed after
+        → total spends (drop (length before) (effects step state (before ++ (stop ∷ after)))) ≡ 0
+    for_good stays stop stops hushed state before after ok every =
+        let here = replay step state before in
+        let fine = replay_valid stays state before ok in
+        let now = stops here fine in
+        ap (total spends) (later step state before (stop ∷ after))
+        ∙ omega (now.1, still stays hushed (step here stop).0 after (stays here stop fine) now.0 every)
+
+    pub onward : Stays → (grants : E → ℕ) (command : C) → Opens grants command → Hushed
+        → (state : S) (before after : List C) → valid state
+        → total grants (part before [ command ] (effects step state (before ++ (command ∷ after)))) ≡ 1
+        → Every allowed after
+        → total spends (drop (length before) (effects step state (before ++ (command ∷ after)))) ≡ 0
+    onward stays grants command opens hushed state before after ok granted every =
+        let here = replay step state before in
+        let fine = replay_valid stays state before ok in
+        let answer : grants (step here command).1 ≡ 1 =
+            omega (ap (total grants) (segment step state before [ command ] after), granted) in
+        let now = opens here fine answer in
+        ap (total spends) (later step state before (command ∷ after))
+        ∙ omega (now.1, still stays hushed (step here command).0 after (stays here command fine) now.0 every)
 
     -- A state stays quiet through allowed commands.
     pub calm_after : Stays → Hushed → (state : S) (history : List C) → valid state → quiet state

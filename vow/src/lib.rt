@@ -5,6 +5,8 @@
 
 #![targets("x86_64-linux")]
 
+pub mod text;
+
 pub trait Process: Copy {
     type Command: Copy;
     type Effect: Drop;
