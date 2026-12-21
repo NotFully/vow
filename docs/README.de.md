@@ -31,13 +31,9 @@ Mit `vow` schreibst du die Regel einmal auf, als Versprechen. Der Compiler bewei
 
 Ein Prozess besteht aus einem **Zustand**, den eingehenden **Befehlen** und den ausgehenden **Aktionen**. Eine reine Funktion, der **Schritt**, nimmt einen Zustand und einen Befehl und liefert den nächsten Zustand und eine Aktion.
 
-```mermaid
-flowchart LR
-    C["Verlauf der Befehle"] --> S["Schritt (schreibst du)"]
-    S --> E["Aktionen"]
-    S -- "nächster Zustand" --> S
-    P["Beweis über einen Schritt (du)"] --> V["vow"]
-    V --> T["Das Versprechen gilt für jeden Verlauf"]
+```text
+Verlauf der Befehle             →  dein Schritt  →  Aktionen
+dein Beweis über einen Schritt  →  vow           →  das Versprechen gilt für jeden Verlauf
 ```
 
 **Ein Versprechen ist ein Budget.** Jede Aktion verbraucht etwas davon, manche füllen es wieder auf, und kein Schritt darf es überziehen. „Höchstens 3 Rabatte“ ist ein Budget von 3, das nichts auffüllt. „Nie mehr erstatten, als bezahlt wurde“ ist ein leeres Budget, das nur eine Zahlung auffüllt.

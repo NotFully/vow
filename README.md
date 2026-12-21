@@ -31,13 +31,9 @@ With `vow` you write the rule down once, as a promise. The compiler then either 
 
 A process is a **state**, the **commands** that come in, and the **effects** that go out. One pure function, the **step**, takes a state and a command, and gives the next state and an effect.
 
-```mermaid
-flowchart LR
-    C["History of commands"] --> S["Step (you write it)"]
-    S --> E["Effects"]
-    S -- "next state" --> S
-    P["Proof about one step (you)"] --> V["vow"]
-    V --> T["The promise holds for every history"]
+```text
+history of commands     →  your step  →  effects
+your proof of one step  →  vow        →  the promise holds for every history
 ```
 
 **A promise is a budget.** Each effect spends some of it, some effects may earn it back, and no step can overdraw it. "At most 3 discounts" is a budget of 3 that nothing refills. "Never return more than was paid" is an empty budget that only a payment fills.

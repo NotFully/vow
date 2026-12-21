@@ -31,13 +31,9 @@ Con `vow` escribes la regla una sola vez, como una promesa. El compilador la dem
 
 Un proceso es un **estado**, los **comandos** que llegan y los **efectos** que salen. Una función pura, el **paso**, toma un estado y un comando, y da el siguiente estado y un efecto.
 
-```mermaid
-flowchart LR
-    C["Historia de comandos"] --> S["Paso (lo escribes tú)"]
-    S --> E["Efectos"]
-    S -- "siguiente estado" --> S
-    P["Demostración de un paso (tú)"] --> V["vow"]
-    V --> T["La promesa se cumple en toda historia"]
+```text
+historia de comandos        →  tu paso  →  efectos
+tu demostración de un paso  →  vow      →  la promesa se cumple en toda historia
 ```
 
 **Una promesa es un presupuesto.** Cada efecto gasta una parte, algunos pueden reponerlo y ningún paso puede dejarlo en números rojos. «Como máximo 3 descuentos» es un presupuesto de 3 que nada repone. «No devolver más de lo pagado» es un presupuesto vacío que solo repone un pago.
