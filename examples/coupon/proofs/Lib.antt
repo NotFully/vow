@@ -1,0 +1,29 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from RattleGenerated.Prelude use
+    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
+    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.coupon.crate.needs use decide-returns-clause-limited-goal
+from Rattle.coupon.specs use Valid, discounts, step
+from Rattle.coupon.types use Command, Effect, State
+from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, at_most
+
+pub ruleset default_tactic = auto
+
+stays : Stays step Valid
+stays _ _ _ = omega
+
+-- The budget is what is left of the limit.
+abbrev left : State → ℕ
+left state = state.left
+
+-- The one thing to prove: a single step doesn't overdraw it.
+limited : Affords step Valid left discounts (λ _. 0)
+limited state command ok = grind_qf
+
+pub decide-returns-clause-limited {𝓁} : decide-returns-clause-limited-goal {𝓁}
+decide-returns-clause-limited known =
+    rw known.run.ensures.value (
+      at_most step Valid left discounts stays limited _ known.args.history.now omega known.args.limit omega)

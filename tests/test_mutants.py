@@ -113,6 +113,18 @@ MUTANTS = {
             "if external { Stage::Accepted }",
         ),
     ],
+    "coupon/both: a use costs nothing": [
+        (
+            CODE,
+            "State { left: self.left - 1 }",
+            "State { left: self.left }",
+        ),
+        (
+            SPEC,
+            "record { left = state.left - 1 }",
+            "record { left = state.left }",
+        ),
+    ],
     "vow/run forgets the state": [
         (
             "src/lib.rt",

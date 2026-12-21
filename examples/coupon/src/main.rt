@@ -1,0 +1,49 @@
+//! A coupon: its code gives a discount only as often as its limit allows.
+
+#![targets("x86_64-linux")]
+
+use vow::Process;
+
+#[derive(Clone, Copy)]
+pub enum Command { Use }
+
+#[derive(Clone, Copy)]
+pub enum Effect { Nothing, Discount }
+
+#[derive(Clone, Copy)]
+pub struct State { left: u32 }
+
+impl Process for State {
+    type Command = Command;
+    type Effect = Effect;
+    ghost valid = { specs.Valid };
+    ghost step = { specs.step };
+
+    #[total]
+    fn apply(self, command: Command) -> (State, Effect) {
+        match command {
+            Command::Use => {
+                if self.left == 0 {
+                    return (self, Effect::Nothing);
+                }
+                (State { left: self.left - 1 }, Effect::Discount)
+            }
+        }
+    }
+}
+
+/// This holds for every limit and every history.
+#[total]
+pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
+    ensures limited { specs.total specs.discounts result ≤ limit }
+{
+    vow::run(State { left: limit }, history)
+}
+
+fn main() -> u8 {
+    let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
+    match out.get(2) {
+        Some(Effect::Nothing) => 0,
+        _ => 1,
+    }
+}

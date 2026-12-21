@@ -4,10 +4,12 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 tools/build.py --library-only --fresh
-for example in order subscription refund; do
+for example in coupon order subscription refund; do
   tools/build.py "examples/$example"
 done
+bin/coupon
 python3 tests/test_programs.py
+python3 python/example_host.py
 if [ "${1:-}" = --full ]; then
   python3 tests/test_mutants.py
 fi
