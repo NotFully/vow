@@ -83,9 +83,13 @@ pub fn guard(history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step specs.start history.now }
     // However often people click, the answer to one question allows it once.
     ensures once { (number : ℕ) → specs.total (specs.executes number) result ≤ 1 }
+    // Without a question first and a yes to it after that, nothing happens. A yes that came before the question is
+    // worth nothing.
     ensures needs_yes {
-        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
-        → specs.NotApproved number before → specs.total (specs.executes number) (take (length before) result) ≡ 0
+        (number : ℕ) (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.tally (specs.questions number) before (take (length before) result) ≡ 0
+        → specs.NotApproved number during
+        → specs.total (specs.executes number) (specs.part before during result) ≡ 0
     }
     // After a revocation, an answer to a question from before it allows nothing.
     ensures revoked {

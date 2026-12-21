@@ -26,16 +26,16 @@ pub enum Command {
 
 #[derive(Clone, Copy)]
 pub enum Effect {
-    /// This customer holds it, until this time.
-    Holds(u64, u64),
+    /// Who holds it, since when, and until when.
+    Holds(u64, u64, u64),
     /// Somebody else holds it, until this time unless they hold it longer.
     Busy(u64),
     /// Somebody else has confirmed it.
     Taken,
     /// It is this customer's now.
     Booked(u64),
-    /// This customer has confirmed it before.
-    Yours,
+    /// This customer has confirmed it before, and it is still theirs.
+    Yours(u64),
     /// This customer's hold is over, though nobody else may have it yet.
     Expired,
     /// This customer has nothing here to confirm or to give up.
@@ -55,7 +55,8 @@ pub enum Stage {
 
 #[derive(Clone, Copy)]
 pub struct Booking {
-    /// Nobody holds it for longer than this without confirming, however often they ask.
+    /// No hold lasts longer than this, however often its customer asks for more. Once it is over, they may ask for a new
+    /// one like anybody else.
     longest: u64,
     stage: Stage,
 }
@@ -83,7 +84,7 @@ impl Process for Booking {
                     return (self, Effect::BadTime);
                 }
                 let fresh = capped(longest, now, until);
-                let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, fresh));
+                let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, now, fresh));
                 match stage {
                     Stage::Free => start,
                     Stage::Held(holder, since, end) => {
@@ -96,11 +97,11 @@ impl Process for Booking {
                         // Asking again never shortens a hold.
                         let wanted = capped(longest, since, until);
                         let later = if end < wanted { wanted } else { end };
-                        (Booking { longest, stage: Stage::Held(who, since, later) }, Effect::Holds(who, later))
+                        (Booking { longest, stage: Stage::Held(who, since, later) }, Effect::Holds(who, since, later))
                     }
                     Stage::Taken(owner) => {
                         if owner == who {
-                            return (self, Effect::Yours);
+                            return (self, Effect::Yours(who));
                         }
                         (self, Effect::Taken)
                     }
@@ -119,7 +120,7 @@ impl Process for Booking {
                 }
                 Stage::Taken(owner) => {
                     if owner == who {
-                        return (self, Effect::Yours);
+                        return (self, Effect::Yours(who));
                     }
                     (self, Effect::NotYours)
                 }
@@ -155,35 +156,37 @@ pub fn book(longest: u64, history: &[Command]) -> Vec<Effect>
         → specs.tally specs.books during (specs.part before during result)
             ≤ 1 + specs.tally specs.frees during (specs.part before during result)
     }
-    // Who was told "you hold it until `end`" has it to themselves until then, unless they drop or cancel it.
+    ensures not_too_long { specs.total (specs.too_long longest) result ≡ 0 }
+    // Who was told "you hold it until `end`" has it to themselves until then, unless they drop or cancel it. It
+    // stays the same hold, so that asking again can't make it a new one.
     ensures held {
-        (who now until end : ℕ) (before during after : List types.Command)
+        (who now until since end : ℕ) (before during after : List types.Command)
         → history.now ≡ before ++ ((types.Command.Hold who now until ∷ during) ++ after)
-        → specs.total (specs.says_held who end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
+        → specs.total (specs.says_held who since end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
         → specs.Undisturbed who end during
-        → specs.total (specs.gives_others who) (specs.part before (types.Command.Hold who now until ∷ during) result) ≡ 0
+        → specs.total (specs.gives_anew who since) (specs.part before (types.Command.Hold who now until ∷ during) result) ≡ 0
     }
     // And they can confirm it: before `end`, the answer is yes.
     ensures word_kept {
-        (who now until end time : ℕ) (before during after : List types.Command)
+        (who now until since end time : ℕ) (before during after : List types.Command)
         → history.now ≡ before ++ ((types.Command.Hold who now until ∷ during) ++ (types.Command.Confirm who time ∷ after))
-        → specs.total (specs.says_held who end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
+        → specs.total (specs.says_held who since end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
         → specs.Undisturbed who end during → time < end
-        → specs.total specs.says_yes (take 1 (specs.rest before (types.Command.Hold who now until ∷ during) result)) ≡ 1
+        → specs.total (specs.says_yes who) (take 1 (specs.rest before (types.Command.Hold who now until ∷ during) result)) ≡ 1
     }
-    // At `end` or later the answer is no, unless they have asked for more time.
+    // At `end` or later the answer isn't yes, unless they have confirmed it before then or asked for more time.
     ensures expired {
-        (who now until end time : ℕ) (before during after : List types.Command)
+        (who now until since end time : ℕ) (before during after : List types.Command)
         → history.now ≡ before ++ ((types.Command.Hold who now until ∷ during) ++ (types.Command.Confirm who time ∷ after))
-        → specs.total (specs.says_held who end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
-        → specs.NoNewHold who during → end ≤ time
-        → specs.total (specs.books_for who) (take 1 (specs.rest before (types.Command.Hold who now until ∷ during) result)) ≡ 0
+        → specs.total (specs.says_held who since end) (specs.part before [ types.Command.Hold who now until ] result) ≡ 1
+        → specs.NotInTime who end during → end ≤ time
+        → specs.total (specs.says_yes who) (take 1 (specs.rest before (types.Command.Hold who now until ∷ during) result)) ≡ 0
     }
-    // What is confirmed goes to nobody else until its owner cancels it.
+    // Who was told that it is theirs, the first time or again, has it until they cancel it, and nobody else is told so.
     ensures booked {
         (who now : ℕ) (before during after : List types.Command)
         → history.now ≡ before ++ ((types.Command.Confirm who now ∷ during) ++ after)
-        → specs.total (specs.books_for who) (specs.part before [ types.Command.Confirm who now ] result) ≡ 1
+        → specs.total (specs.says_yes who) (specs.part before [ types.Command.Confirm who now ] result) ≡ 1
         → specs.NotCancelled who during
         → specs.total (specs.gives_others who) (specs.part before (types.Command.Confirm who now ∷ during) result) ≡ 0
     }

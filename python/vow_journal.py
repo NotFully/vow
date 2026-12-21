@@ -21,24 +21,51 @@ class Unfinished(Exception):
 class Journal:
     """Each thread or program opens its own, on the same file. Different cores may share a file.
 
-    With `redo`, an effect may be performed again under its key, so it stays in `undone` until `finish`. That is only
-    for short calls to somebody who knows a repeated key. Without, nothing is ever performed again: the next command
-    to the core has to deal with what a crash left open.
+    With `redo`, an effect may be performed again under its key, so it stays in `undone` until `finish`, and holds up
+    newer commands. That is only for short calls to somebody who knows a repeated key. Without, `begin` says yes only
+    once, nothing is ever performed again, and newer commands to the core have to deal with what a crash left open.
     """
+
+    VERSION = 3
 
     def __init__(self, path, core, redo, timeout=30, clock=time.time):
         self.core, self.redo, self.clock = core, redo, clock
         self.db = sqlite3.connect(path, isolation_level=None, timeout=timeout)
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS vow_processes (core TEXT, name TEXT, start TEXT NOT NULL, PRIMARY KEY (core, name))"
-        )
-        self.db.execute(
-            "CREATE TABLE IF NOT EXISTS vow_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, core TEXT NOT NULL,"
-            " process TEXT NOT NULL, source TEXT, command TEXT NOT NULL, effect TEXT NOT NULL, key TEXT NOT NULL UNIQUE,"
-            " outcome TEXT NOT NULL, at REAL NOT NULL, UNIQUE (core, process, source))"
-        )
+        self._in_transaction(self._prepare)
 
-    def tell(self, process, start, command, source=None, overtakes=False):
+    def _prepare(self):
+        tables = {name for (name,) in self.db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        if "vow_version" not in tables:
+            old = {"process", "effect"} <= {row[1] for row in self.db.execute("PRAGMA table_info(commands)")}
+            if old or "vow_commands" in tables:
+                # An older journal would look empty, and everything in it would be done again.
+                raise ValueError("another version of this journal wrote this file")
+            self.db.execute("CREATE TABLE vow_version (version INTEGER NOT NULL)")
+            self.db.execute("INSERT INTO vow_version VALUES (?)", (self.VERSION,))
+            self.db.execute("CREATE TABLE vow_processes (core TEXT, name TEXT, start TEXT NOT NULL, PRIMARY KEY (core, name))")
+            self.db.execute(
+                "CREATE TABLE vow_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, core TEXT NOT NULL,"
+                " process TEXT NOT NULL, source TEXT, command TEXT NOT NULL, effect TEXT NOT NULL, key TEXT NOT NULL UNIQUE,"
+                " outcome TEXT NOT NULL, at REAL NOT NULL, UNIQUE (core, process, source))"
+            )
+            self.db.execute("CREATE INDEX vow_by_process ON vow_commands (core, process, id)")
+            self.db.execute("CREATE INDEX vow_by_outcome ON vow_commands (core, outcome, process)")
+        (version,) = self.db.execute("SELECT version FROM vow_version").fetchone()
+        if version != self.VERSION:
+            raise ValueError(f"version {version} of this journal wrote this file, and this is version {self.VERSION}")
+
+    def _in_transaction(self, action):
+        try:
+            self.db.execute("BEGIN IMMEDIATE")
+            result = action()
+            self.db.execute("COMMIT")
+            return result
+        except BaseException:
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
+            raise
+
+    def tell(self, process, start, command, source=None, overtakes=None):
         """The core's decision on this command.
 
         `start` is fixed by the first command: a process whose price could change would answer for another past. Give
@@ -47,41 +74,40 @@ class Journal:
         `source` names where the command came from, such as the id of a webhook, with the kind of sender in front. The
         same source always has to bring the same command.
 
-        `overtakes` is for a stop or a revocation. It doesn't wait for older effects but calls them off: those that
-        nobody has begun, for good, and the others as "overtaken", since they may have happened.
+        `overtakes` is for a stop or a revocation, and names the answer that means yes to it, such as "revoked". If the
+        core gives that answer, older effects are called off: those that nobody has begun, for good, and the others as
+        "overtaken", since they may have happened or may still happen. If it doesn't, nothing is called off.
         """
-        try:
-            self.db.execute("BEGIN IMMEDIATE")
-            decision = self._tell(process, start, command, source, overtakes)
-            self.db.execute("COMMIT")
-            return decision
-        except BaseException:
-            if self.db.in_transaction:
-                self.db.execute("ROLLBACK")
-            raise
+        return self._in_transaction(lambda: self._tell(process, start, command, source, overtakes))
 
     def _tell(self, process, start, command, source, overtakes):
         me = (self.core.name, process)
         start = self._started(process, start)
-        if overtakes:
-            self.db.execute("UPDATE vow_commands SET outcome = 'called off' WHERE core = ? AND process = ? AND outcome = 'open'", me)
-            self.db.execute("UPDATE vow_commands SET outcome = 'overtaken' WHERE core = ? AND process = ? AND outcome = 'begun'", me)
-        elif self.undone(process):
-            raise Unfinished(process)
         seen = self.db.execute(
             "SELECT command, effect, key FROM vow_commands WHERE core = ? AND process = ? AND source = ?", (*me, source)
         ).fetchone()
+        if seen and seen[0] != command:
+            raise ValueError(f"{source!r} brought {seen[0]!r} before, and now {command!r}")
+        effect = _effect(seen[1]) if seen else self._decide(process, start, command)
+        if overtakes and effect[0] == overtakes and not seen:
+            change = "UPDATE vow_commands SET outcome = ? WHERE core = ? AND process = ? AND outcome = ?"
+            self.db.execute(change, ("called off", *me, "open"))
+            self.db.execute(change, ("overtaken", *me, "begun"))
+        elif self.redo and self.undone(process):
+            raise Unfinished(process)
         if seen:
-            if seen[0] != command:
-                raise ValueError(f"{source!r} brought {seen[0]!r} before, and now {command!r}")
-            return Decision(seen[2], process, _effect(seen[1]), False)
-        effect = self._decide(process, start, command)
+            return Decision(seen[2], process, effect, False)
         key = uuid.uuid4().hex
         self.db.execute(
-            "INSERT INTO vow_commands (core, process, source, command, effect, key, outcome, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (*me, source, command, " ".join(map(str, effect)), key, "open" if self.redo else "not tracked", self.clock()),
+            "INSERT INTO vow_commands (core, process, source, command, effect, key, outcome, at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
+            (*me, source, command, " ".join(map(str, effect)), key, self.clock()),
         )
         return Decision(key, process, effect, True)
+
+    def start(self, process, start):
+        """Starts a process, unless it has started, and says how it did."""
+        self.db.execute("INSERT OR IGNORE INTO vow_processes VALUES (?, ?, ?)", (self.core.name, process, start))
+        return self.started(process)
 
     def started(self, process):
         """How this process started, or None if it hasn't."""
@@ -112,33 +138,44 @@ class Journal:
         return self._decide(process, self.started(process) or start, command)
 
     def begin(self, decision):
-        """Call this just before performing an effect. It says no if the effect was called off, or is done."""
+        """Call this just before performing an effect, and perform it only if the answer is yes.
+
+        It is no if the effect was called off or is done, and, without `redo`, if anybody has begun it before.
+        """
         change = self.db.execute(
-            "UPDATE vow_commands SET outcome = 'begun' WHERE key = ? AND outcome IN ('open', 'begun')", (decision.key,)
+            "UPDATE vow_commands SET outcome = 'begun' WHERE key = ? AND outcome IN ('open', ?)",
+            (decision.key, "begun" if self.redo else "open"),
         )
         return change.rowcount == 1
 
     def finish(self, decision, outcome="done"):
-        """Notes that the effect was performed, or how else it ended."""
-        self.db.execute("UPDATE vow_commands SET outcome = ? WHERE key = ?", (outcome, decision.key))
+        """Notes that the effect was performed, or how else it ended. What was overtaken stays so for a person to see."""
+        self.db.execute(
+            "UPDATE vow_commands SET outcome = CASE WHEN outcome LIKE 'overtaken%' THEN 'overtaken, ' || ?1 ELSE ?1 END WHERE key = ?2",
+            (outcome, decision.key),
+        )
 
     def undone(self, process=None):
-        """The decisions of this core whose effect may not have been performed, oldest first."""
-        return self._with(("open", "begun"), process)
+        """What may not have been performed, oldest first. With `redo`, perform it. Without, it was begun and never
+        finished, and a person has to look."""
+        return self._with("outcome IN ('open', 'begun')" if self.redo else "outcome = 'begun'", process)
 
-    def with_outcome(self, outcome):
-        return self._with((outcome, outcome), None)
+    def overtaken(self, process=None):
+        """What was begun before a stop, and may have happened all the same. A person has to look."""
+        return self._with("outcome LIKE 'overtaken%'", process)
 
-    def _with(self, outcomes, process):
-        rows = self.db.execute(
-            "SELECT key, process, effect FROM vow_commands WHERE core = ? AND outcome IN (?, ?)"
-            " AND (? IS NULL OR process = ?) ORDER BY id",
-            (self.core.name, *outcomes, process, process),
-        )
+    def declined(self, process=None):
+        return self._with("outcome = 'declined'", process)
+
+    def _with(self, condition, process):
+        mine, values = "core = ?", (self.core.name,)
+        if process is not None:
+            mine, values = "core = ? AND process = ?", (self.core.name, process)
+        rows = self.db.execute(f"SELECT key, process, effect FROM vow_commands WHERE {mine} AND {condition} ORDER BY id", values)
         return [Decision(key, name, _effect(text), False) for key, name, text in rows.fetchall()]
 
     def age(self, process, effect):
-        """How many seconds ago the core last decided on this effect."""
+        """How many seconds ago the core last decided on this effect. It is only as good as the clock."""
         (at,) = self.db.execute(
             "SELECT max(at) FROM vow_commands WHERE core = ? AND process = ? AND effect = ?",
             (self.core.name, process, " ".join(map(str, effect))),

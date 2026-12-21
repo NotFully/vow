@@ -10,23 +10,24 @@
 
 **3. 为每条传入的命令标明来源**，并且只保存一次：例如 webhook 的 id，并在前面加上发送者的类型，这样一个发送者就不会占用另一个的名称。命令曾经来过，并不表示它的动作已经执行。
 
-**4. 确定在决定与执行之间崩溃意味着什么。** 有三种情况：
+**4. 确定在决定与执行之间崩溃意味着什么。** 有四种情况：
 
 | 动作 | 崩溃之后 | 示例 |
 |---|---|---|
 | 对方无法识别重复的调用 | 绝不重复，让人工核实 | `refund` |
 | 带幂等键的短调用 | 用同一个键重复，要先于任何更新的动作，并且在键过期之前 | `order` |
 | 耗时且可以重做的工作 | 告诉核心这次尝试失败了，由它决定是否再试 | `work` |
+| 无法重复、且直到最后一刻都可能被禁止的操作 | 只开始一次，绝不再来，让人工核实 | `act` |
 
 绝不要把工作当作短调用。否则，一个会杀死工作进程的任务会作为同一次尝试反复启动，上限也就失去了意义。
 
-**5. 让停止和撤销优先。** 它们不能等待较早的动作，而是取消尚未开始的动作。已经开始的可能已经发生，因此要让人工核实。在执行动作之前，先确认它是否仍然有效。
+**5. 让停止和撤销优先。** 它们不能等待较早的动作，而是取消尚未开始的动作。已经开始的可能已经发生，也可能仍会发生，因此要让人工核实。如果核心拒绝了停止，就什么都不会取消。在执行动作之前，先确认它是否仍然有效。
 
 **6. 确定谁可以说什么。** 核心不认识任何人。顾客、工作进程或智能体只能提出请求。由你的宿主选择命令、给出时间、计算费用，并且只让合适的人批准、确认或停止。只把你自己解析过的数字放进命令。别人文本中的换行会变成另一条命令。还要检查每条命令是否恰好对应一个动作。
 
 ## 日志
 
-[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 用于停止，`begin` 则回答动作是否仍然有效。
+[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 指明哪个回答表示同意停止，`begin` 则回答现在是否应执行动作。`undone`、`overtaken` 和 `declined` 列出需要人工核实的内容。
 
 ```python
 from vow_client import Core
@@ -37,7 +38,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-下面是任务的完整宿主，取自 [`example_host.py`](../python/example_host.py)。退款和订单的宿主也在其中。
+下面是任务的完整宿主，取自 [`example_host.py`](../python/example_host.py)。退款、订单和审批的宿主也在其中。
 
 ```python
 def work(journal, name, limit, do, lease):
@@ -46,7 +47,7 @@ def work(journal, name, limit, do, lease):
     `do(number)` does the work, and raises an exception if it can't. A worker that takes longer than `lease` seconds is
     taken for dead, and then somebody else may start while it is still at it. So give a lease that is long enough.
     """
-    start = journal.started(name) or f"job {limit}"  # a new limit is only for new jobs
+    start = journal.start(name, f"job {limit}")  # a new limit is only for new jobs
     while True:
         effect = journal.peek(name, start, "next")
         if effect[0] == "busy" and journal.age(name, ("run", effect[1])) > lease:
@@ -62,8 +63,31 @@ def work(journal, name, limit, do, lease):
         except Exception:
             return journal.tell(name, None, f"failed {effect[1]}").effect
         return journal.tell(name, None, f"done {effect[1]}").effect
+
+
+def act(journal, name, do):
+    """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
+
+    If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    """
+    decision = journal.tell(name, "approval", "run")
+    if decision.effect[0] != "execute":
+        return decision.effect
+    if not journal.begin(decision):
+        return ("called off",)
+    do()
+    journal.finish(decision)
+    return ("done",)
+
+
+def revoke(journal, name):
+    """Calls the action off. The answer is what had begun by then, and may happen all the same."""
+    journal.tell(name, "approval", "revoke", overtakes="revoked")
+    return journal.overtaken(name)
 ```
 
 [`test_hosts.py`](../tests/test_hosts.py) 用真实信号杀死该宿主的工作进程，让它们相互竞争，并让银行和商店出错。这些宿主经过测试，但没有被证明。
 
 确认钱没有转出的人必须有把握：一个缓慢的银行请求可能仍在进行中。
+
+任务的租期取决于时钟是否可靠。如果时钟向前跳，可能会有第二个工作进程与正常的那个同时启动；如果向后跳，死掉的进程会更晚被发现。

@@ -111,14 +111,19 @@ impl Process for Guard {
 #[total]
 pub fn guard(budget: u64, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start budget) history.now }
-    // What was asked for and allowed adds up to no more than the budget.
+    // What was allowed adds up to no more than the budget: spending at the price that was asked for, and actions at the
+    // price that the answer tells the host to pay.
     ensures within_budget { specs.tally specs.costs history.now result ≤ budget }
     ensures once { (number : ℕ) → specs.total (specs.performs number) result ≤ 1 }
+    // Without a question first and a yes to it after that, nothing happens. A yes that came before the question is
+    // worth nothing.
     ensures needs_yes {
-        (number : ℕ) (before after : List types.Command) → history.now ≡ before ++ after
-        → specs.NotConfirmed number before → specs.total (specs.performs number) (take (length before) result) ≡ 0
+        (number : ℕ) (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.tally (specs.questions number) before (take (length before) result) ≡ 0
+        → specs.NotConfirmed number during
+        → specs.total (specs.performs number) (specs.part before during result) ≡ 0
     }
-    // What a person was asked about is what is done, at that cost, and nothing else.
+    // The answer to a question is only ever used for the action and the cost that the question named.
     ensures as_asked {
         (number action cost wanted price : ℕ) (before after : List types.Command)
         → history.now ≡ before ++ (types.Command.Act wanted price ∷ after)

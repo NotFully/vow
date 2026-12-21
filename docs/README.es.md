@@ -67,8 +67,6 @@ Busca una frase con «nunca» o «como máximo» sobre una sola cosa que tenga v
 | Un límite de usos: cupones, invitaciones, pruebas gratuitas | [`coupon`](../examples/coupon) |
 | Algo periódico que la gente puede detener: cobros, boletines, recordatorios | [`subscription`](../examples/subscription) |
 | Dinero que entra y se devuelve | [`order`](../examples/order), [`refund`](../examples/refund) |
-| Algo que otro más nuevo sustituye: un enlace para restablecer la contraseña, un código de acceso | [`subscription`](../examples/subscription) |
-| Algo que se bloquea solo hasta que una persona lo abre: demasiadas contraseñas erróneas | [`approval`](../examples/approval) |
 
 `tools/new.sh NOMBRE EJEMPLO` empieza el tuyo a partir de una copia de cualquiera de ellos.
 
@@ -252,11 +250,11 @@ Están en [`Promises.antt`](../vow/lemmas/Promises.antt), con comentarios en ing
 | Ejemplo | Qué está demostrado |
 |---|---|
 | [`coupon`](../examples/coupon) | Un código no da descuento más veces de las que permite su límite. |
-| [`booking`](../examples/booking) | Lo tiene un solo cliente a la vez, hasta el plazo que se le comunicó, y hasta entonces puede confirmarlo. A partir de ese momento ya no, salvo que haya pedido más tiempo. Lo confirmado no pasa a nadie más hasta que su dueño lo cancela. |
+| [`booking`](../examples/booking) | Lo tiene un solo cliente a la vez, hasta el plazo que se le comunicó, y hasta entonces puede confirmarlo. Ninguna reserva dura más que tu límite, por mucho que se pida. Pasado el plazo, la respuesta ya no es sí, salvo que lo haya confirmado o haya pedido más tiempo. Lo confirmado es suyo hasta que lo cancela. |
 | [`stock`](../examples/stock) | En cualquier parte del historial no se entrega más de lo que hay, más lo que se devolvió. Las devoluciones rechazadas no cuentan. |
-| [`approval`](../examples/approval) | Cada pregunta tiene un número. La respuesta a una permite la acción una vez, y una revocación cierra todas las preguntas anteriores. |
-| [`job`](../examples/job) | Empieza tantas veces como dice el límite, y una más por cada vez que una persona lo permite. Mientras un intento está en marcha, nadie más empieza hasta que se diga que ha fallado. Cuando un worker al que se le encargó dice que está hecha, no vuelve a empezar. |
-| [`agent`](../examples/agent) | Lo que pidió y obtuvo no suma más que el presupuesto. Un sí vale para la pregunta a la que responde, con esa acción y ese coste, y una sola vez. Después de una parada no obtiene nada. |
+| [`approval`](../examples/approval) | Cada pregunta tiene un número. La acción necesita primero la pregunta y después un sí a ella, y se permite una vez. Una revocación cierra todas las preguntas anteriores. |
+| [`job`](../examples/job) | Empieza como máximo tantas veces como dice el límite, y una más por cada vez que una persona lo permite. Mientras un intento está en marcha, nadie más empieza hasta que se diga que ha fallado. Cuando un worker al que se le encargó dice que está hecha, no vuelve a empezar. |
+| [`agent`](../examples/agent) | Lo que obtiene no suma más que el presupuesto, y las acciones peligrosas cuentan al precio que se paga. Cada una de ellas necesita primero una pregunta y después un sí a ella, y ese sí vale para esa acción a ese coste, una sola vez. Después de una parada no obtiene nada. |
 | [`order`](../examples/order) | Las entradas se compran como máximo una vez y cada reembolso se envía como máximo una vez. Los reembolsos nunca superan el precio ni lo que el banco comunicó como pagado, y no se compra ni se devuelve nada antes de un pago por el importe correcto. Una cancelación anterior a ese pago es definitiva. |
 | [`subscription`](../examples/subscription) | Cada periodo se cobra como máximo una vez, y ninguno entre una cancelación y la siguiente reanudación. |
 | [`refund`](../examples/refund) | Al banco se le pide el dinero como máximo una vez por intento, y un intento nuevo necesita que una persona confirme que el anterior no envió dinero. Nunca se le pide antes de que acepte el proveedor de la entrada. |
@@ -279,7 +277,7 @@ En la segunda llamada, el host, que es tu servicio, se cayó después de `send_b
 
 Tu propio proceso funciona igual: compílalo y escribe `Core("promo").decide("coupon 2", ["use"])`. Las palabras son las de su `src/host.rt`.
 
-**El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido y una tarea.
+**El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido, una tarea y una aprobación.
 
 ## Qué no está demostrado
 

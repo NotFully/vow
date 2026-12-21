@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Three hosts, for the refund, order and job cores, with a fake bank, a fake ticket shop and some work.
+"""Four hosts, for the refund, order, job and approval cores, with a fake bank, a fake ticket shop and some work.
 
-They show the three ways to survive a crash between deciding on an effect and performing it:
+They show the ways to survive a crash between deciding on an effect and performing it:
 - The other side doesn't know a repeated call: never repeat it, and let a person look, as `refund` does.
 - It takes an idempotency key: perform the effect again under its key, before anything newer, as `order` does.
 - It is work that may be done again: count the try as failed, and let the core decide on another, as `work` does.
+- It can't be repeated and somebody may forbid it until the last moment: begin it once, as `act` does.
 """
 import pathlib
 import tempfile
@@ -53,7 +54,7 @@ def perform(journal, decision, shop):
         return "called off"
     asks_shop = decision.effect[0] in ("issue", "send_back", "review")
     if asks_shop and not shop(decision.process, decision.effect, decision.key):
-        journal.finish(decision, "declined")  # see Journal.with_outcome: a person has to look
+        journal.finish(decision, "declined")  # see Journal.declined: a person has to look
         return "declined"
     journal.finish(decision)
     return decision.effect[0]
@@ -77,7 +78,7 @@ def work(journal, name, limit, do, lease):
     `do(number)` does the work, and raises an exception if it can't. A worker that takes longer than `lease` seconds is
     taken for dead, and then somebody else may start while it is still at it. So give a lease that is long enough.
     """
-    start = journal.started(name) or f"job {limit}"  # a new limit is only for new jobs
+    start = journal.start(name, f"job {limit}")  # a new limit is only for new jobs
     while True:
         effect = journal.peek(name, start, "next")
         if effect[0] == "busy" and journal.age(name, ("run", effect[1])) > lease:
@@ -93,6 +94,27 @@ def work(journal, name, limit, do, lease):
         except Exception:
             return journal.tell(name, None, f"failed {effect[1]}").effect
         return journal.tell(name, None, f"done {effect[1]}").effect
+
+
+def act(journal, name, do):
+    """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
+
+    If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    """
+    decision = journal.tell(name, "approval", "run")
+    if decision.effect[0] != "execute":
+        return decision.effect
+    if not journal.begin(decision):
+        return ("called off",)
+    do()
+    journal.finish(decision)
+    return ("done",)
+
+
+def revoke(journal, name):
+    """Calls the action off. The answer is what had begun by then, and may happen all the same."""
+    journal.tell(name, "approval", "revoke", overtakes="revoked")
+    return journal.overtaken(name)
 
 
 def main():
@@ -148,6 +170,14 @@ def main():
     print("C1, a minute later:", *work(jobs, "C1", 3, convert, lease=60))
     print("C1 again:", *work(jobs, "C1", 3, convert, lease=60))
     assert tries == [1, 2]
+
+    actions, deployed = Journal(pathlib.Path(folder.name) / "actions.db", Core("approval"), redo=False), []
+    question = act(actions, "deploy 42", lambda: deployed.append(42))
+    print("deploy 42:", *question)
+    actions.tell("deploy 42", None, f"approve {question[1]}", "ann:click-1")
+    print("deploy 42, after a yes:", *act(actions, "deploy 42", lambda: deployed.append(42)))
+    print("deploy 42 again:", *act(actions, "deploy 42", lambda: deployed.append(42)))
+    assert deployed == [42]
 
 
 if __name__ == "__main__":

@@ -140,22 +140,22 @@ def booking(start, commands):
             if until <= now:
                 yield ("bad_time",)
             elif owner is not None and end is None:
-                yield ("yours",) if owner == who else ("taken",)
+                yield ("yours", who) if owner == who else ("taken",)
             elif owner is None or end <= now:
                 owner, since, end = who, now, min(until, now + longest)
-                yield ("holds", who, end)
+                yield ("holds", who, since, end)
             elif owner != who:
                 yield ("busy", end)
             else:
                 end = max(end, min(until, since + longest) if since < until else until)
-                yield ("holds", who, end)
+                yield ("holds", who, since, end)
         elif owner != who or name == "drop" and end is None or name == "cancel" and end is not None:
             yield ("not_yours",)
         elif name != "confirm":
             owner = None
             yield ("freed",)
         elif end is None:
-            yield ("yours",)
+            yield ("yours", who)
         elif end <= times[0]:
             yield ("expired",)
         else:

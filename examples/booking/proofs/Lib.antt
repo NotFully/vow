@@ -1,18 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use [], take, ℕ, ⊤, ◌<◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use [], refl, take, ℕ, ⊤, ◌+◌, ◌<◌, ◌∷◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.booking.crate.needs use
     book-returns-clause-booked-goal, book-returns-clause-expired-goal, book-returns-clause-held-goal,
-    book-returns-clause-once-goal, book-returns-clause-word_kept-goal
+    book-returns-clause-not_too_long-goal, book-returns-clause-once-goal, book-returns-clause-word_kept-goal
 from Rattle.booking.specs use
-    DoesntCancel, DoesntDisturb, DoesntHold, Valid, books, books_for, frees, gives_others, says_held, says_yes, start,
-    step
+    DoesntCancel, DoesntDisturb, IsntInTime, Valid, books, frees, gives_anew, gives_others, says_held, says_yes, start, step,
+    too_long
 from Rattle.booking.types use Booking, Command, Effect, Stage
 use Rattle.booking.types as types
 from Rattle.vow.specs.Lemmas.Promises use
-    Hushed, Opens, Settles, Stays, balanced, calm_since, remains, since, total
+    Hushed, Opens, Settles, Stays, always, balanced, calm_since, remains, since, still, total
 from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
@@ -37,70 +37,91 @@ book-returns-clause-once known before during after is =
       balanced step Valid (λ it. left it.stage) books frees stays once 1 (λ it _. at_most_one it) _
         before during after tt)
 
--- `who` has it, at least until then.
-abbrev Has : (who end : ℕ) → Stage → Type 0
-Has who end types.Stage.Free = ⊥
-Has who end (types.Stage.Held holder _ until) = (holder ≡ who) × (end ≤ until)
-Has who end (types.Stage.Taken owner) = owner ≡ who
+-- No hold is longer than allowed, and the limit never changes.
+abbrev Short : ℕ → Booking → Type 0
+Short longest it = (it.longest ≡ longest) × elim it.stage [
+  | types.Stage.Free ↦ ⊤
+  | types.Stage.Held _ from until ↦ until ≤ from + longest
+  | types.Stage.Taken _ ↦ ⊤
+  ]
 
-has : (who end : ℕ) → Hushed step Valid (λ it. Has who end it.stage) (DoesntDisturb who end) (gives_others who)
-has who end it command ok calm allowed = (grind_qf, grind_qf)
+short : (longest : ℕ) → Hushed step Valid (Short longest) (λ _. ⊤) (too_long longest)
+short longest it command ok calm _ = ((grind_qf (calm.0, calm.1), grind_qf (calm.0, calm.1)), grind_qf (calm.0, calm.1))
 
-told : (who now until end : ℕ)
-    → Opens step Valid (λ it. Has who end it.stage) (DoesntDisturb who end) (gives_others who) (says_held who end)
-      (types.Command.Hold who now until)
-told who now until end it ok given = (grind_qf, grind_qf)
+pub book-returns-clause-not_too_long {𝓁} : book-returns-clause-not_too_long-goal {𝓁}
+book-returns-clause-not_too_long known =
+    rw known.run.ensures.value (
+      still step Valid (Short known.args.longest) (λ _. ⊤) (too_long known.args.longest) stays (short known.args.longest)
+        (start known.args.longest) known.args.history.now tt (refl, tt) (always known.args.history.now))
+
+-- `who` has it since then, and at least until `end`, or for good.
+abbrev Has : (who from end : ℕ) → Stage → Type 0
+Has who from end types.Stage.Free = ⊥
+Has who from end (types.Stage.Held holder began until) = (holder ≡ who) × (began ≡ from) × (end ≤ until)
+Has who from end (types.Stage.Taken owner) = owner ≡ who
+
+has : (who from end : ℕ)
+    → Hushed step Valid (λ it. Has who from end it.stage) (DoesntDisturb who end) (gives_anew who from)
+has who from end it command ok calm allowed = (grind_qf, grind_qf)
+
+told : (who now until from end : ℕ)
+    → Opens step Valid (λ it. Has who from end it.stage) (DoesntDisturb who end) (gives_anew who from)
+      (says_held who from end) (types.Command.Hold who now until)
+told who now until from end it ok given = (grind_qf, grind_qf)
 
 pub book-returns-clause-held {𝓁} : book-returns-clause-held-goal {𝓁}
-book-returns-clause-held known who now until end before during after is =
+book-returns-clause-held known who now until from end before during after is =
     rw (known.run.ensures.value, is) (
-      since step Valid (λ it. Has who end it.stage) (DoesntDisturb who end) (gives_others who) stays (says_held who end)
-        (types.Command.Hold who now until) (told who now until end) (has who end) _ before during after tt)
+      since step Valid (λ it. Has who from end it.stage) (DoesntDisturb who end) (gives_anew who from) stays
+        (says_held who from end) (types.Command.Hold who now until) (told who now until from end) (has who from end) _
+        before during after tt)
 
-confirms : (who end time : ℕ) (it : Booking) → Has who end it.stage → time < end
-    → total says_yes [ (step it (types.Command.Confirm who time)).1 ] ≡ 1
-confirms who end time it calm early = grind_qf
+confirms : (who from end time : ℕ) (it : Booking) → Has who from end it.stage → time < end
+    → total (says_yes who) [ (step it (types.Command.Confirm who time)).1 ] ≡ 1
+confirms who from end time it calm early = grind_qf
 
 pub book-returns-clause-word_kept {𝓁} : book-returns-clause-word_kept-goal {𝓁}
-book-returns-clause-word_kept known who now until end time before during after is =
+book-returns-clause-word_kept known who now until from end time before during after is =
     let hold : Command = types.Command.Hold who now until in
     let confirm : Command = types.Command.Confirm who time in
     let first = start known.args.longest in
     rw (known.run.ensures.value, is) (λ given calm early.
-      ap (λ out. total says_yes (take 1 out)) (remains step first before (hold ∷ during) (confirm ∷ after))
-      ∙ confirms who end time _
-          (calm_since step Valid (λ it. Has who end it.stage) (DoesntDisturb who end) (gives_others who) stays
-              (says_held who end) hold (told who now until end) (has who end) first before during (confirm ∷ after) tt
+      ap (λ out. total (says_yes who) (take 1 out)) (remains step first before (hold ∷ during) (confirm ∷ after))
+      ∙ confirms who from end time _
+          (calm_since step Valid (λ it. Has who from end it.stage) (DoesntDisturb who end) (gives_anew who from) stays
+              (says_held who from end) hold (told who now until from end) (has who from end) first before during (confirm ∷ after) tt
               given calm)
           early)
 
--- If `who` holds it, then no longer than that.
+-- If `who` holds it, then no longer than that, and it isn't theirs.
 abbrev Ends : (who end : ℕ) → Stage → Type 0
+Ends who end types.Stage.Free = ⊤
 Ends who end (types.Stage.Held holder _ until) = holder ≡ who → until ≤ end
-Ends _ _ _ = ⊤
+Ends who end (types.Stage.Taken owner) = owner ≢ who
 
-ends : (who end : ℕ) → Hushed step Valid (λ it. Ends who end it.stage) (DoesntHold who) (λ _. 0)
+ends : (who end : ℕ) → Hushed step Valid (λ it. Ends who end it.stage) (IsntInTime who end) (λ _. 0)
 ends who end it command ok calm allowed = (grind_qf, grind_qf)
 
-said : (who now until end : ℕ)
-    → Opens step Valid (λ it. Ends who end it.stage) (DoesntHold who) (λ _. 0) (says_held who end)
+said : (who now until from end : ℕ)
+    → Opens step Valid (λ it. Ends who end it.stage) (IsntInTime who end) (λ _. 0) (says_held who from end)
       (types.Command.Hold who now until)
-said who now until end it ok given = (grind_qf, grind_qf)
+said who now until from end it ok given = (grind_qf, grind_qf)
 
 too_late : (who end time : ℕ) (it : Booking) → Ends who end it.stage → end ≤ time
-    → total (books_for who) [ (step it (types.Command.Confirm who time)).1 ] ≡ 0
+    → total (says_yes who) [ (step it (types.Command.Confirm who time)).1 ] ≡ 0
 too_late who end time it calm late = grind_qf
 
 pub book-returns-clause-expired {𝓁} : book-returns-clause-expired-goal {𝓁}
-book-returns-clause-expired known who now until end time before during after is =
+book-returns-clause-expired known who now until from end time before during after is =
     let hold : Command = types.Command.Hold who now until in
     let confirm : Command = types.Command.Confirm who time in
     let first = start known.args.longest in
     rw (known.run.ensures.value, is) (λ given none late.
-      ap (λ out. total (books_for who) (take 1 out)) (remains step first before (hold ∷ during) (confirm ∷ after))
+      ap (λ out. total (says_yes who) (take 1 out)) (remains step first before (hold ∷ during) (confirm ∷ after))
       ∙ too_late who end time _
-          (calm_since step Valid (λ it. Ends who end it.stage) (DoesntHold who) (λ _. 0) stays (says_held who end) hold
-              (said who now until end) (ends who end) first before during (confirm ∷ after) tt given none)
+          (calm_since step Valid (λ it. Ends who end it.stage) (IsntInTime who end) (λ _. 0) stays
+              (says_held who from end) hold (said who now until from end) (ends who end) first before during
+              (confirm ∷ after) tt given none)
           late)
 
 abbrev Owns : ℕ → Stage → Type 0
@@ -111,12 +132,12 @@ owns : (who : ℕ) → Hushed step Valid (λ it. Owns who it.stage) (DoesntCance
 owns who it command ok calm allowed = (grind_qf, grind_qf)
 
 taken : (who now : ℕ)
-    → Opens step Valid (λ it. Owns who it.stage) (DoesntCancel who) (gives_others who) (books_for who)
+    → Opens step Valid (λ it. Owns who it.stage) (DoesntCancel who) (gives_others who) (says_yes who)
       (types.Command.Confirm who now)
 taken who now it ok given = (grind_qf, grind_qf)
 
 pub book-returns-clause-booked {𝓁} : book-returns-clause-booked-goal {𝓁}
 book-returns-clause-booked known who now before during after is =
     rw (known.run.ensures.value, is) (
-      since step Valid (λ it. Owns who it.stage) (DoesntCancel who) (gives_others who) stays (books_for who)
+      since step Valid (λ it. Owns who it.stage) (DoesntCancel who) (gives_others who) stays (says_yes who)
         (types.Command.Confirm who now) (taken who now) (owns who) _ before during after tt)

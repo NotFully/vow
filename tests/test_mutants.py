@@ -214,13 +214,13 @@ MUTANTS = {
     "booking/both: a running hold goes to somebody else": [
         (
             CODE,
-            "                        if holder != who {\n                            return (self, Effect::Busy(end));\n                        }",
-            "                        if holder != who {\n                            return start;\n                        }",
+            "return (self, Effect::Busy(end));",
+            "return start;",
         ),
         (
             SPEC,
             "(types.Stage.Held holder since end, types.Effect.Busy end)",
-            "(types.Stage.Held who now fresh, types.Effect.Holds who fresh)",
+            "(types.Stage.Held who now fresh, types.Effect.Holds who now fresh)",
         ),
     ],
     "booking/both: every confirmation is refused": [
@@ -238,18 +238,18 @@ MUTANTS = {
     "booking/both: the customer is told a later end": [
         (
             CODE,
-            "let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, fresh));",
-            "let start = (Booking { longest, stage: Stage::Held(who, now, fresh) }, Effect::Holds(who, until));",
+            "Effect::Holds(who, now, fresh));",
+            "Effect::Holds(who, now, until));",
         ),
         (
             SPEC,
-            "(types.Stage.Held who now end, types.Effect.Holds who end)",
-            "(types.Stage.Held who now end, types.Effect.Holds who until)",
+            "(types.Stage.Held who now end, types.Effect.Holds who now end)",
+            "(types.Stage.Held who now end, types.Effect.Holds who now until)",
         ),
         (
             SPEC,
-            "(types.Stage.Held who now fresh, types.Effect.Holds who fresh)",
-            "(types.Stage.Held who now fresh, types.Effect.Holds who until)",
+            "(types.Stage.Held who now fresh, types.Effect.Holds who now fresh)",
+            "(types.Stage.Held who now fresh, types.Effect.Holds who now until)",
         ),
     ],
     "booking/both: a longer hold is cut short": [
@@ -262,6 +262,30 @@ MUTANTS = {
             SPEC,
             "let later = cond (ltb end wanted) wanted end in",
             "let later = wanted in",
+        ),
+    ],
+    "booking/both: asking again makes a hold last for ever": [
+        (
+            CODE,
+            "let wanted = capped(longest, since, until);",
+            "let wanted = capped(longest, now, until);",
+        ),
+        (
+            SPEC,
+            "let wanted = capped longest since until in",
+            "let wanted = capped longest now until in",
+        ),
+    ],
+    "booking/both: a late customer is told that it is theirs": [
+        (
+            CODE,
+            "return (self, Effect::Expired);",
+            "return (self, Effect::Yours(who));",
+        ),
+        (
+            SPEC,
+            "types.Effect.Expired)",
+            "types.Effect.Yours who)",
         ),
     ],
     "booking/both: anybody can cancel": [
@@ -310,6 +334,18 @@ MUTANTS = {
             SPEC,
             "cond (eqb asked number) (number, types.Stage.Approved, types.Effect.Approved number)\n      (number, stage, types.Effect.Stale)",
             "(number, types.Stage.Approved, types.Effect.Approved number)",
+        ),
+    ],
+    "approval/both: a yes counts before the question": [
+        (
+            CODE,
+            "                Stage::Idle => (self, Effect::Stale),\n                _ => {\n                    if asked",
+            "                _ => {\n                    if asked",
+        ),
+        (
+            SPEC,
+            "moves number types.Stage.Idle (types.Command.Approve _) = (number, types.Stage.Idle, types.Effect.Stale)\n",
+            "",
         ),
     ],
     "approval/both: a revoked question can be answered": [
@@ -384,6 +420,18 @@ MUTANTS = {
             "record job { limit = 2 ^ 64 - 1;",
         ),
     ],
+    "job/both: clicks for one more try add up": [
+        (
+            CODE,
+            "                    (Job { limit: tries + 1, tries, stage: Stage::Waiting }, Effect::Retry)\n                }\n",
+            "                    (Job { limit: tries + 1, tries, stage: Stage::Waiting }, Effect::Retry)\n                }\n                Stage::Waiting => {\n                    if number != tries || limit == u64::MAX {\n                        return (self, Effect::Stale);\n                    }\n                    (Job { limit: limit + 1, tries, stage }, Effect::Retry)\n                }\n",
+        ),
+        (
+            SPEC,
+            "one_more job _ _ = (job, types.Effect.Stale)",
+            "one_more job types.Stage.Waiting number =\n    cond (not (eqb number job.tries) || eqb job.limit (2 ^ 64 - 1)) (job, types.Effect.Stale)\n      (record job { limit = job.limit + 1 }, types.Effect.Retry)\none_more job _ _ = (job, types.Effect.Stale)",
+        ),
+    ],
     "agent/both: spending is free": [
         (
             CODE,
@@ -447,6 +495,18 @@ MUTANTS = {
             SPEC,
             "cond (eqb question it.number) (record it { stage = types.Stage.Confirmed }, types.Effect.Confirmed it.number)\n      (it, types.Effect.Stale)",
             "(record it { stage = types.Stage.Confirmed }, types.Effect.Confirmed it.number)",
+        ),
+    ],
+    "agent/both: a yes counts before the question": [
+        (
+            CODE,
+            "                Stage::Idle => (self, Effect::Stale),\n                _ => {\n                    if question",
+            "                _ => {\n                    if question",
+        ),
+        (
+            SPEC,
+            "confirm it types.Stage.Idle _ = (it, types.Effect.Stale)\n",
+            "",
         ),
     ],
     "agent/both: a stop is ignored": [

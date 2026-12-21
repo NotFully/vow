@@ -13,7 +13,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
-from example_host import catch_up, order, refund, work  # noqa: E402
+from example_host import act, catch_up, order, refund, revoke, work  # noqa: E402
 from vow_client import Core  # noqa: E402
 from vow_journal import Journal, Unfinished  # noqa: E402
 
@@ -217,7 +217,7 @@ def older_first(folder):
     assert order(journal, *pay) == "seen before"  # the bank sends it again, and that buys the tickets
     assert order(journal, "O", 5000, "refund 1 5000", "b", shop) == "declined"
     assert list(calls.values()) == [("P", "issue"), ("O", "issue"), ("O", "send_back")]
-    assert [d.process for d in journal.with_outcome("declined")] == ["O"] and not journal.undone()
+    assert [d.process for d in journal.declined()] == ["O"] and not journal.undone()
     for start, command, source in [("order 6000", "cancel", "c"), ("order 5000", "cancel", "a")]:
         try:
             journal.tell("O", start, command, source)
@@ -340,27 +340,62 @@ def interrupted(folder):
 
 
 def revoked(folder):
-    """A revocation calls off what was decided and not begun, and says what may have happened."""
-    journal = Journal(folder / "revoked.db", Core("approval"), True)
-
-    def tell(command, **how):
-        decision = journal.tell("deploy", "approval", command, **how)
-        if decision.effect[0] != "execute":
-            journal.finish(decision)
-        return decision
+    """A revocation calls off what hasn't begun, says what has, and does so only if the core agrees."""
+    path, done = folder / "revoked.db", []
+    journal = Journal(path, Core("approval"), False)
 
     def allow():
-        tell(f"approve {tell('run').effect[1]}")
-        return tell("run")
+        journal.tell("A", "approval", f"approve {act(journal, 'A', None)[1]}")
 
-    execute = allow()
-    assert execute.effect == ("execute", 1)
-    assert tell("revoke", overtakes=True).effect == ("revoked",)
-    assert not journal.begin(execute) and not journal.undone()
-    execute = allow()
-    assert journal.begin(execute)
-    tell("revoke", overtakes=True)
-    assert not journal.undone() and [d.key for d in journal.with_outcome("overtaken")] == [execute.key]
+    allow()
+    decision = journal.tell("A", "approval", "run")  # and this worker is slow
+    assert decision.effect == ("execute", 1) and revoke(journal, "A") == [] and not journal.begin(decision)
+    allow()
+
+    def meanwhile():
+        assert [d.effect for d in revoke(Journal(path, Core("approval"), False), "A")] == [("execute", 3)]
+        done.append(1)
+
+    assert act(journal, "A", meanwhile) == ("done",) and done == [1]
+    assert [d.effect for d in journal.overtaken("A")] == [("execute", 3)]  # and it stays on the list
+    allow()
+    first = journal.tell("A", "approval", "run")
+    assert journal.begin(first) and not journal.begin(first)  # only one worker may do it
+    assert [d.key for d in journal.undone()] == [first.key]
+
+    # An order that is paid can't be cancelled, so the purchase isn't called off. Nor by an old command that comes again.
+    orders, bought = Journal(folder / "paid.db", Core("order"), True), []
+    orders.tell("O", "order 5000", "pay 7 5000", "bank:1")
+    try:
+        orders.tell("O", None, "cancel", "ann:1", overtakes="cancelled")
+        raise AssertionError
+    except Unfinished:
+        pass
+    catch_up(orders, lambda name, effect, key: bought.append(name) or True)
+    assert bought == ["O"]
+    approvals = Journal(folder / "again.db", Core("approval"), False)
+    approvals.tell("A", "approval", "revoke", "ann:77", overtakes="revoked")
+    question = approvals.tell("A", None, "run").effect[1]
+    approvals.tell("A", None, f"approve {question}")
+    allowed = approvals.tell("A", None, "run")
+    assert not approvals.tell("A", None, "revoke", "ann:77", overtakes="revoked").new and approvals.begin(allowed)
+
+
+def older_files(folder):
+    """A file of an older journal is refused. It would look empty, and its refunds would be paid again."""
+    for name, table in [("one", "commands (process, effect)"), ("two", "vow_commands (process, effect)"), ("three", "vow_version (version)")]:
+        path = folder / f"{name}.db"
+        db = sqlite3.connect(path)
+        db.execute(f"CREATE TABLE {table}")
+        if name == "three":
+            db.execute("INSERT INTO vow_version VALUES (99)")
+        db.commit()
+        db.close()
+        try:
+            Journal(path, Core("refund"), False)
+            raise AssertionError(name)
+        except ValueError:
+            pass
 
 
 def shared_file(folder):
@@ -398,7 +433,9 @@ def main():
         interrupted(folder)
         print("[ok] journal: a signal while it waits leaves nothing locked")
         revoked(folder)
-        print("[ok] journal: a revocation calls off what hasn't begun")
+        print("[ok] approval host: a revocation calls off what hasn't begun, if the core agrees")
+        older_files(folder)
+        print("[ok] journal: files of other versions are refused")
         shared_file(folder)
         print("[ok] journal: two cores in one file, and another version of a core")
         print(f"[ok] refund host: killed at each of {crash_refunds(folder)} points, and the bank is never asked twice")

@@ -26,11 +26,11 @@ fn command(line: &str) -> Option<Command> {
 
 fn show(effect: Effect) -> String {
     match effect {
-        Effect::Holds(who, until) => format!("holds {} {}", who, until),
+        Effect::Holds(who, since, until) => format!("holds {} {} {}", who, since, until),
         Effect::Busy(until) => format!("busy {}", until),
         Effect::Taken => String::from("taken"),
         Effect::Booked(who) => format!("booked {}", who),
-        Effect::Yours => String::from("yours"),
+        Effect::Yours(who) => format!("yours {}", who),
         Effect::Expired => String::from("expired"),
         Effect::NotYours => String::from("not_yours"),
         Effect::BadTime => String::from("bad_time"),

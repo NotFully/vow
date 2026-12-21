@@ -1,16 +1,17 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use [], cond, leb, ℕ, ⊤, ◌-◌, ◌<◌, ◌∷◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use [], cond, eqb, leb, ℕ, ⊤, ◌-◌, ◌<◌, ◌++◌, ◌∷◌, ◌^◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.approval.crate.needs use
     guard-returns-clause-needs_yes-goal, guard-returns-clause-once-goal, guard-returns-clause-revoked-goal
-from Rattle.approval.specs use DoesntApprove, Valid, asks, executes, start, step
+from Rattle.approval.specs use DoesntApprove, Valid, asks, executes, questions, start, step
 from Rattle.approval.types use Approval, Command, Effect, Stage
 use Rattle.approval.types as types
-from Rattle.vow.specs use replay
+from Rattle.vow.specs use effects, replay
 from Rattle.vow.specs.Lemmas.Promises use
-    Affords, Hushed, Opens, Stays, always, at_most, calm_since, remains, replay_valid, still, total, until
+    Affords, Hushed, Opens, Settles, Stays, accounted, always, at_most, calm_since, earlier, remains, replay_valid,
+    segment, still, tally, total
 from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
@@ -38,11 +39,32 @@ Unanswered number it = elim it.stage [
 unanswered : (number : ℕ) → Hushed step Valid (Unanswered number) (DoesntApprove number) (executes number)
 unanswered number it command ok calm none = (grind_qf, grind_qf)
 
+-- Whether this question is open. It has to be put for that.
+abbrev waits : ℕ → Approval → ℕ
+waits number it = elim it.stage [
+  | types.Stage.Idle ↦ 0
+  | types.Stage.Asked ↦ cond (eqb it.number number) 1 0
+  | types.Stage.Approved ↦ cond (eqb it.number number) 1 0
+  ]
+
+put_first : (number : ℕ) → Settles step Valid (waits number) (λ _ _. 0) (questions number)
+put_first number it command ok = grind_qf
+
+not_open : (number : ℕ) (it : Approval) → waits number it ≡ 0 → Unanswered number it
+not_open number it closed = grind_qf
+
 pub guard-returns-clause-needs_yes {𝓁} : guard-returns-clause-needs_yes-goal {𝓁}
-guard-returns-clause-needs_yes known number before after is none =
-    rw (known.run.ensures.value, is) (
-      until step Valid (Unanswered number) (DoesntApprove number) (executes number) stays (unanswered number) _
-        before after tt tt none)
+guard-returns-clause-needs_yes known number before during after is =
+    let first = start in
+    rw (known.run.ensures.value, is) (λ unasked none.
+      let account = accounted step Valid (waits number) (λ _ _. 0) (questions number) stays (put_first number) first
+            before tt in
+      let none_put : tally (questions number) before (effects step first before) ≡ 0 =
+        omega (ap (tally (questions number) before) (earlier step first before (during ++ after)), unasked) in
+      let closed : waits number (replay step first before) ≡ 0 = grind_qf (account, none_put) in
+      ap (total (executes number)) (segment step first before during after)
+      ∙ still step Valid (Unanswered number) (DoesntApprove number) (executes number) stays (unanswered number)
+          (replay step first before) during tt (not_open number (replay step first before) closed) none)
 
 -- The question was asked, and there is a number after it.
 abbrev Asked : ℕ → Approval → Type 0

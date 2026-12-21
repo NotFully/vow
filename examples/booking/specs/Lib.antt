@@ -18,25 +18,25 @@ abbrev pub moves : ℕ → Stage → Command → Stage × Effect
 moves longest types.Stage.Free (types.Command.Hold who now until) =
     let end = capped longest now until in
     cond (leb until now) (types.Stage.Free, types.Effect.BadTime)
-      (types.Stage.Held who now end, types.Effect.Holds who end)
+      (types.Stage.Held who now end, types.Effect.Holds who now end)
 moves longest (types.Stage.Held holder since end) (types.Command.Hold who now until) =
     let fresh = capped longest now until in
     let wanted = capped longest since until in
     let later = cond (ltb end wanted) wanted end in
     cond (leb until now) (types.Stage.Held holder since end, types.Effect.BadTime)
-      (cond (leb end now) (types.Stage.Held who now fresh, types.Effect.Holds who fresh)
+      (cond (leb end now) (types.Stage.Held who now fresh, types.Effect.Holds who now fresh)
         (cond (not (eqb holder who)) (types.Stage.Held holder since end, types.Effect.Busy end)
-          (types.Stage.Held who since later, types.Effect.Holds who later)))
+          (types.Stage.Held who since later, types.Effect.Holds who since later)))
 moves _ (types.Stage.Taken owner) (types.Command.Hold who now until) =
     (types.Stage.Taken owner,
-      cond (leb until now) types.Effect.BadTime (cond (eqb owner who) types.Effect.Yours types.Effect.Taken))
+      cond (leb until now) types.Effect.BadTime (cond (eqb owner who) (types.Effect.Yours who) types.Effect.Taken))
 moves _ types.Stage.Free (types.Command.Confirm _ _) = (types.Stage.Free, types.Effect.NotYours)
 moves _ (types.Stage.Held holder since end) (types.Command.Confirm who now) =
     cond (not (eqb holder who)) (types.Stage.Held holder since end, types.Effect.NotYours)
       (cond (leb end now) (types.Stage.Held holder since end, types.Effect.Expired)
         (types.Stage.Taken who, types.Effect.Booked who))
 moves _ (types.Stage.Taken owner) (types.Command.Confirm who _) =
-    (types.Stage.Taken owner, cond (eqb owner who) types.Effect.Yours types.Effect.NotYours)
+    (types.Stage.Taken owner, cond (eqb owner who) (types.Effect.Yours who) types.Effect.NotYours)
 moves _ (types.Stage.Held holder since end) (types.Command.Drop who) =
     cond (not (eqb holder who)) (types.Stage.Held holder since end, types.Effect.NotYours)
       (types.Stage.Free, types.Effect.Freed)
@@ -56,25 +56,33 @@ abbrev pub frees : Command → Effect → ℕ
 frees (types.Command.Cancel _) types.Effect.Freed = 1
 frees _ _ = 0
 
-abbrev pub books_for : ℕ → Effect → ℕ
-books_for who (types.Effect.Booked other) = cond (eqb other who) 1 0
-books_for _ _ = 0
+-- A yes to a confirmation by `who`, the first time or again.
+abbrev pub says_yes : ℕ → Effect → ℕ
+says_yes who (types.Effect.Booked other) = cond (eqb other who) 1 0
+says_yes who (types.Effect.Yours other) = cond (eqb other who) 1 0
+says_yes _ _ = 0
 
-abbrev pub says_held : (who end : ℕ) → Effect → ℕ
-says_held who end (types.Effect.Holds other until) = cond (eqb other who && eqb until end) 1 0
-says_held _ _ _ = 0
+abbrev pub says_held : (who since end : ℕ) → Effect → ℕ
+says_held who since end (types.Effect.Holds other from until) =
+    cond (eqb other who && (eqb from since && eqb until end)) 1 0
+says_held _ _ _ _ = 0
 
--- A yes to a confirmation, the first time or again.
-abbrev pub says_yes : Effect → ℕ
-says_yes (types.Effect.Booked _) = 1
-says_yes types.Effect.Yours = 1
-says_yes _ = 0
+-- Whether this is a hold for longer than allowed.
+abbrev pub too_long : ℕ → Effect → ℕ
+too_long longest (types.Effect.Holds _ from until) = cond (ltb (from + longest) until) 1 0
+too_long _ _ = 0
 
--- Whether this lets anybody but `who` hold it or book it.
+-- Whether this tells anybody but `who` that they hold it or that it is theirs.
 abbrev pub gives_others : ℕ → Effect → ℕ
-gives_others who (types.Effect.Holds other _) = cond (eqb other who) 0 1
+gives_others who (types.Effect.Holds other _ _) = cond (eqb other who) 0 1
 gives_others who (types.Effect.Booked other) = cond (eqb other who) 0 1
+gives_others who (types.Effect.Yours other) = cond (eqb other who) 0 1
 gives_others _ _ = 0
+
+-- The same, or that `who` has a hold that began at another time.
+abbrev pub gives_anew : (who since : ℕ) → Effect → ℕ
+gives_anew who since (types.Effect.Holds other from _) = cond (eqb other who && eqb from since) 0 1
+gives_anew who _ effect = gives_others who effect
 
 -- `who` doesn't give it up, and everybody who asks for it does so before `end`.
 abbrev pub DoesntDisturb : (who end : ℕ) → Command → Type 0
@@ -86,12 +94,14 @@ DoesntDisturb _ _ (types.Command.Confirm _ _) = ⊤
 abbrev pub Undisturbed : (who end : ℕ) → List Command → Type 0
 Undisturbed who end = Every (DoesntDisturb who end)
 
-abbrev pub DoesntHold : ℕ → Command → Type 0
-DoesntHold who (types.Command.Hold other _ _) = other ≢ who
-DoesntHold _ _ = ⊤
+-- `who` asks for no more time, and doesn't confirm it before `end`.
+abbrev pub IsntInTime : (who end : ℕ) → Command → Type 0
+IsntInTime who _ (types.Command.Hold other _ _) = other ≢ who
+IsntInTime who end (types.Command.Confirm other now) = other ≡ who → end ≤ now
+IsntInTime _ _ _ = ⊤
 
-abbrev pub NoNewHold : ℕ → List Command → Type 0
-NoNewHold who = Every (DoesntHold who)
+abbrev pub NotInTime : (who end : ℕ) → List Command → Type 0
+NotInTime who end = Every (IsntInTime who end)
 
 abbrev pub DoesntCancel : ℕ → Command → Type 0
 DoesntCancel who (types.Command.Cancel other) = other ≢ who

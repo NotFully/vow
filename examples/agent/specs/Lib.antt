@@ -46,10 +46,10 @@ running it types.Command.Stop = (record it { stopped = true }, types.Effect.Stop
 abbrev pub step : Guard → Command → Guard × Effect
 step it command = cond it.stopped (it, types.Effect.Stopped) (running it command)
 
--- What the promises count. A cost is the one that was asked about, whatever the answer says.
+-- What the promises count. The cost of an action is the one in the answer, which is what the host pays.
 abbrev pub costs : Command → Effect → ℕ
 costs (types.Command.Spend price) types.Effect.Allow = price
-costs (types.Command.Act _ price) (types.Effect.Perform _ _ _) = price
+costs _ (types.Effect.Perform _ _ price) = price
 costs _ _ = 0
 
 abbrev pub performs : ℕ → Effect → ℕ
@@ -72,6 +72,11 @@ abbrev pub does : Effect → ℕ
 does types.Effect.Allow = 1
 does (types.Effect.Perform _ _ _) = 1
 does _ = 0
+
+-- Whether this puts the question with this number, about anything.
+abbrev pub questions : ℕ → Command → Effect → ℕ
+questions number _ (types.Effect.AskPerson other _ _) = cond (eqb other number) 1 0
+questions _ _ _ = 0
 
 -- No person has said yes to this question.
 abbrev pub DoesntConfirm : ℕ → Command → Type 0

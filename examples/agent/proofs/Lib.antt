@@ -1,16 +1,19 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, false, leb, ltb, refl, true, ℕ, ⊤, ◌≡◌, ◌≢◌, ◌≤◌
+from RattleGenerated.Prelude use cond, eqb, false, leb, ltb, refl, true, ℕ, ⊤, ◌++◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.agent.crate.needs use
     guard-returns-clause-as_asked-goal, guard-returns-clause-needs_yes-goal, guard-returns-clause-once-goal,
     guard-returns-clause-stopped-goal, guard-returns-clause-within_budget-goal
-from Rattle.agent.specs use DoesntConfirm, Valid, asks, costs, does, performs, performs_other, start, step
+from Rattle.agent.specs use DoesntConfirm, Valid, asks, costs, does, performs, performs_other, questions, start, step
 from Rattle.agent.types use Command, Effect, Guard, Stage
 use Rattle.agent.types as types
-from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Opens, Settles, Stays, Stops, always, at_most, for_good, onward, spent, until
-from std.Path use ◌∙◌
+from Rattle.vow.specs use effects, replay
+from Rattle.vow.specs.Lemmas.Promises use
+    Affords, Hushed, Opens, Settles, Stays, Stops, accounted, always, at_most, earlier, for_good, onward, segment, spent,
+    still, tally, total
+from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
 
@@ -82,11 +85,32 @@ guard-returns-clause-once known number =
       at_most step Valid (left number) (performs number) stays (once number) _ known.args.history.now tt 1
         (at_most_one number (start known.args.budget)))
 
+-- Whether this question is open. It has to be put for that.
+abbrev waits : ℕ → Guard → ℕ
+waits number it = elim it.stage [
+  | types.Stage.Idle ↦ 0
+  | types.Stage.Asked ↦ cond (eqb it.number number) 1 0
+  | types.Stage.Confirmed ↦ cond (eqb it.number number) 1 0
+  ]
+
+put_first : (number : ℕ) → Settles step Valid (waits number) (λ _ _. 0) (questions number)
+put_first number it command ok = grind_qf
+
+not_open : (number : ℕ) (it : Guard) → waits number it ≡ 0 → Unanswered number it
+not_open number it closed = grind_qf
+
 pub guard-returns-clause-needs_yes {𝓁} : guard-returns-clause-needs_yes-goal {𝓁}
-guard-returns-clause-needs_yes known number before after is none =
-    rw (known.run.ensures.value, is) (
-      until step Valid (Unanswered number) (DoesntConfirm number) (performs number) stays (unanswered number) _
-        before after tt tt none)
+guard-returns-clause-needs_yes known number before during after is =
+    let first = start known.args.budget in
+    rw (known.run.ensures.value, is) (λ unasked none.
+      let account = accounted step Valid (waits number) (λ _ _. 0) (questions number) stays (put_first number) first
+            before tt in
+      let none_put : tally (questions number) before (effects step first before) ≡ 0 =
+        omega (ap (tally (questions number) before) (earlier step first before (during ++ after)), unasked) in
+      let closed : waits number (replay step first before) ≡ 0 = grind_qf (account, none_put) in
+      ap (total (performs number)) (segment step first before during after)
+      ∙ still step Valid (Unanswered number) (DoesntConfirm number) (performs number) stays (unanswered number)
+          (replay step first before) during tt (not_open number (replay step first before) closed) none)
 
 pub guard-returns-clause-as_asked {𝓁} : guard-returns-clause-as_asked-goal {𝓁}
 guard-returns-clause-as_asked known number action cost wanted price before after is =

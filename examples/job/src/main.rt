@@ -97,10 +97,12 @@ impl Process for Job {
 #[total]
 pub fn run(limit: u64, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start limit) history.now }
-    // It starts as often as the limit says, and once more for each time that a person allowed one more.
+    // It starts at most as often as the limit says, and once more for each time that a person allowed one more.
     ensures limited {
         specs.tally specs.runs history.now result ≤ limit + specs.tally specs.extends history.now result
     }
+    // However often people click, one more is one more.
+    ensures one_more_once { (number : ℕ) → specs.tally (specs.extends_after number) history.now result ≤ 1 }
     ensures each_try_once { (number : ℕ) → specs.total (specs.runs_try number) result ≤ 1 }
     // From the start of a try until it is said to have failed, nobody else starts.
     ensures alone {

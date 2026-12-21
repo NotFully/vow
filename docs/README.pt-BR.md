@@ -67,8 +67,6 @@ Procure uma frase com "nunca" ou "no máximo" sobre uma única coisa que tenha v
 | Um limite de usos: cupons, convites, testes grátis | [`coupon`](../examples/coupon) |
 | Algo periódico que as pessoas podem parar: cobranças, boletins, lembretes | [`subscription`](../examples/subscription) |
 | Dinheiro que entra e é devolvido | [`order`](../examples/order), [`refund`](../examples/refund) |
-| Algo que um mais novo substitui: um link de redefinição de senha, um código de acesso | [`subscription`](../examples/subscription) |
-| Algo que se tranca sozinho até uma pessoa abrir: senhas erradas demais | [`approval`](../examples/approval) |
 
 `tools/new.sh NOME EXEMPLO` começa o seu a partir de uma cópia de qualquer um deles.
 
@@ -252,11 +250,11 @@ Elas estão em [`Promises.antt`](../vow/lemmas/Promises.antt), com comentários 
 | Exemplo | O que está provado |
 |---|---|
 | [`coupon`](../examples/coupon) | Um código não dá desconto mais vezes do que o seu limite permite. |
-| [`booking`](../examples/booking) | Só um cliente por vez fica com a reserva, até o prazo que lhe foi informado, e até lá ele pode confirmá-la. A partir desse momento não pode mais, a menos que tenha pedido mais tempo. O que está confirmado não vai para mais ninguém até o dono cancelar. |
+| [`booking`](../examples/booking) | Só um cliente por vez fica com a reserva, até o prazo que lhe foi informado, e até lá ele pode confirmá-la. Nenhuma reserva dura mais do que o seu limite, por mais que se peça. Passado o prazo, a resposta não é mais sim, a menos que ele tenha confirmado ou pedido mais tempo. O que está confirmado é dele até que cancele. |
 | [`stock`](../examples/stock) | Em qualquer parte do histórico, não se entrega mais do que existe, somado ao que voltou. Devoluções recusadas não contam. |
-| [`approval`](../examples/approval) | Cada pergunta tem um número. A resposta a uma delas permite a ação uma vez, e uma revogação encerra todas as perguntas feitas antes dela. |
-| [`job`](../examples/job) | Ela começa tantas vezes quanto o limite diz, e mais uma para cada vez que uma pessoa permite. Enquanto uma tentativa roda, ninguém mais começa até que se diga que ela falhou. Quando um worker encarregado dela diz que está pronta, nada começa de novo. |
-| [`agent`](../examples/agent) | O que ele pediu e obteve não soma mais do que o orçamento. Um sim vale para a pergunta a que responde, com aquela ação e aquele custo, e uma única vez. Depois de uma parada, ele não obtém nada. |
+| [`approval`](../examples/approval) | Cada pergunta tem um número. A ação precisa primeiro da pergunta e depois de um sim a ela, e é permitida uma vez. Uma revogação encerra todas as perguntas feitas antes dela. |
+| [`job`](../examples/job) | Ela começa no máximo tantas vezes quanto o limite diz, e mais uma para cada vez que uma pessoa permite. Enquanto uma tentativa roda, ninguém mais começa até que se diga que ela falhou. Quando um worker encarregado dela diz que está pronta, nada começa de novo. |
+| [`agent`](../examples/agent) | O que ele obtém não soma mais do que o orçamento, e as ações perigosas contam pelo preço que é pago. Cada uma delas precisa primeiro de uma pergunta e depois de um sim a ela, e esse sim vale para aquela ação, por aquele custo, uma única vez. Depois de uma parada, ele não obtém nada. |
 | [`order`](../examples/order) | Os ingressos são comprados no máximo uma vez, e cada reembolso é enviado no máximo uma vez. Os reembolsos nunca passam do preço nem do que o banco informou como pago, e nada é comprado nem devolvido antes de um pagamento no valor certo. Um cancelamento anterior a esse pagamento é definitivo. |
 | [`subscription`](../examples/subscription) | Cada período é cobrado no máximo uma vez, e nenhum entre um cancelamento e a retomada seguinte. |
 | [`refund`](../examples/refund) | O banco é acionado no máximo uma vez por tentativa, e uma nova tentativa exige que uma pessoa confirme que a anterior não enviou dinheiro. Ele nunca é acionado antes de o fornecedor do ingresso concordar. |
@@ -279,7 +277,7 @@ Na segunda chamada, o host, que é o seu serviço, caiu depois de `send_back` e 
 
 O seu próprio processo funciona do mesmo jeito: compile-o e escreva `Core("promo").decide("coupon 2", ["use"])`. As palavras são as do seu `src/host.rt`.
 
-**O núcleo só é tão bom quanto o host ao redor dele**, e é ali que as coisas costumam dar errado. Leia [as regras para hosts](HOST.pt-BR.md) antes de escrever um. [`vow_journal.py`](../python/vow_journal.py) cumpre a maioria delas por você, e [`example_host.py`](../python/example_host.py) traz hosts completos para um reembolso, um pedido e uma tarefa.
+**O núcleo só é tão bom quanto o host ao redor dele**, e é ali que as coisas costumam dar errado. Leia [as regras para hosts](HOST.pt-BR.md) antes de escrever um. [`vow_journal.py`](../python/vow_journal.py) cumpre a maioria delas por você, e [`example_host.py`](../python/example_host.py) traz hosts completos para um reembolso, um pedido, uma tarefa e uma aprovação.
 
 ## O que não está provado
 

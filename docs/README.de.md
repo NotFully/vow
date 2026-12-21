@@ -67,8 +67,6 @@ Such nach einem Satz mit „nie“ oder „höchstens“ über eine einzelne Sac
 | Eine Grenze für die Nutzung: Gutscheine, Einladungen, kostenlose Testphasen | [`coupon`](../examples/coupon) |
 | Etwas Regelmäßiges, das man beenden kann: Abbuchungen, Newsletter, Erinnerungen | [`subscription`](../examples/subscription) |
 | Geld, das hereinkommt und zurückgeht | [`order`](../examples/order), [`refund`](../examples/refund) |
-| Etwas, das durch ein Neueres ersetzt wird: ein Link zum Zurücksetzen des Passworts, ein Anmeldecode | [`subscription`](../examples/subscription) |
-| Etwas, das sich selbst sperrt, bis ein Mensch es öffnet: zu viele falsche Passwörter | [`approval`](../examples/approval) |
 
 `tools/new.sh NAME BEISPIEL` beginnt deinen Prozess mit einer Kopie von einem davon.
 
@@ -252,11 +250,11 @@ Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promise
 | Beispiel | Was bewiesen ist |
 |---|---|
 | [`coupon`](../examples/coupon) | Ein Code gibt nicht öfter Rabatt, als sein Limit erlaubt. |
-| [`booking`](../examples/booking) | Immer nur ein Kunde hält es, bis zu der Frist, die ihm genannt wurde, und bis dahin kann er es bestätigen. Ab der Frist geht das nicht mehr, außer er hat um mehr Zeit gebeten. Was bestätigt ist, bekommt niemand sonst, bis der Inhaber es storniert. |
+| [`booking`](../examples/booking) | Immer nur ein Kunde hält es, bis zu der Frist, die ihm genannt wurde, und bis dahin kann er es bestätigen. Keine Reservierung dauert länger als dein Limit, egal wie oft er fragt. Nach der Frist lautet die Antwort nicht mehr Ja, außer er hat bestätigt oder um mehr Zeit gebeten. Was bestätigt ist, gehört ihm, bis er es storniert. |
 | [`stock`](../examples/stock) | In jedem Teil des Verlaufs wird nicht mehr ausgegeben, als da ist, plus was zurückkam. Abgelehnte Rückgaben zählen nicht. |
-| [`approval`](../examples/approval) | Jede Frage hat eine Nummer. Die Antwort auf sie erlaubt die Aktion einmal, und ein Widerruf beendet alle Fragen, die davor gestellt wurden. |
-| [`job`](../examples/job) | Er startet so oft, wie das Limit sagt, und einmal mehr für jedes Mal, das ein Mensch erlaubt. Solange ein Versuch läuft, beginnt niemand sonst, bis er als gescheitert gemeldet wird. Sobald ein Worker, der ihn ausführen sollte, sagt, dass er erledigt ist, startet nichts mehr. |
-| [`agent`](../examples/agent) | Was er verlangt und bekommen hat, ergibt zusammen nicht mehr als das Budget. Ein Ja gilt für die Frage, auf die es antwortet, mit dieser Aktion zu diesen Kosten, und einmal. Nach einem Stopp bekommt er nichts. |
+| [`approval`](../examples/approval) | Jede Frage hat eine Nummer. Die Aktion braucht zuerst die Frage und danach ein Ja darauf, und erlaubt ist sie einmal. Ein Widerruf beendet alle Fragen, die davor gestellt wurden. |
+| [`job`](../examples/job) | Er startet höchstens so oft, wie das Limit sagt, und einmal mehr für jedes Mal, das ein Mensch erlaubt. Solange ein Versuch läuft, beginnt niemand sonst, bis er als gescheitert gemeldet wird. Sobald ein Worker, der ihn ausführen sollte, sagt, dass er erledigt ist, startet nichts mehr. |
+| [`agent`](../examples/agent) | Was er bekommt, ergibt zusammen nicht mehr als das Budget, und gefährliche Aktionen zählen zu dem Preis, der gezahlt wird. Jede davon braucht zuerst eine Frage und danach ein Ja darauf, und das Ja gilt für diese Aktion zu diesen Kosten, einmal. Nach einem Stopp bekommt er nichts. |
 | [`order`](../examples/order) | Tickets werden höchstens einmal gekauft, und jede Erstattung wird höchstens einmal gesendet. Erstattungen übersteigen weder den Preis noch das, was die Bank als bezahlt gemeldet hat, und vor einer Zahlung in richtiger Höhe wird nichts gekauft oder erstattet. Eine Stornierung davor ist endgültig. |
 | [`subscription`](../examples/subscription) | Jeder Zeitraum wird höchstens einmal abgebucht, und keiner zwischen einer Kündigung und der nächsten Fortsetzung. |
 | [`refund`](../examples/refund) | Die Bank wird pro Versuch höchstens einmal beauftragt, und ein neuer Versuch braucht die Bestätigung eines Menschen, dass der letzte kein Geld gesendet hat. Nie wird sie beauftragt, bevor der Ticketanbieter zustimmt. |
@@ -279,7 +277,7 @@ Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt
 
 Dein eigener Prozess funktioniert genauso: Bau ihn und schreib `Core("promo").decide("coupon 2", ["use"])`. Die Wörter sind die aus seinem `src/host.rt`.
 
-**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_journal.py`](../python/vow_journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung und einen Auftrag.
+**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_journal.py`](../python/vow_journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung, einen Auftrag und eine Freigabe.
 
 ## Was nicht bewiesen ist
 

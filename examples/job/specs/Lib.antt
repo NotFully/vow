@@ -52,6 +52,10 @@ abbrev pub extends : Command → Effect → ℕ
 extends (types.Command.OneMore _) types.Effect.Retry = 1
 extends _ _ = 0
 
+abbrev pub extends_after : ℕ → Command → Effect → ℕ
+extends_after number (types.Command.OneMore other) types.Effect.Retry = cond (eqb other number) 1 0
+extends_after _ _ _ = 0
+
 abbrev pub runs_try : ℕ → Effect → ℕ
 runs_try number (types.Effect.Run other) = cond (eqb other number) 1 0
 runs_try _ _ = 0

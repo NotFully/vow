@@ -67,8 +67,6 @@ Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](http
 | 使用次数限制：优惠码、邀请、免费试用 | [`coupon`](../examples/coupon) |
 | 人们可以停止的定期事项：扣款、邮件订阅、提醒 | [`subscription`](../examples/subscription) |
 | 收进来又退回去的钱 | [`order`](../examples/order)、[`refund`](../examples/refund) |
-| 会被更新者取代的东西：密码重置链接、登录验证码 | [`subscription`](../examples/subscription) |
-| 会自动锁定、直到有人解锁的东西：密码错误次数过多 | [`approval`](../examples/approval) |
 
 `tools/new.sh 名称 示例` 会从其中任意一个的副本开始创建你的流程。
 
@@ -252,11 +250,11 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 | 示例 | 证明了什么 |
 |---|---|
 | [`coupon`](../examples/coupon) | 一个优惠码给出折扣的次数不超过其上限。 |
-| [`booking`](../examples/booking) | 同一时刻只有一位顾客持有它，直到告知的期限为止，在此之前他都可以确认。到了期限便不能再确认，除非他申请过延长。已确认的东西在所有者取消之前不会给别人。 |
+| [`booking`](../examples/booking) | 同一时刻只有一位顾客持有它，直到告知的期限为止，在此之前他都可以确认。无论申请多少次，一次预留都不会超过你设定的上限。过了期限，除非他已确认或申请过延长，否则回答不会是“可以”。已确认的东西在他取消之前都属于他。 |
 | [`stock`](../examples/stock) | 在历史的任何一段中，发出的数量都不超过现有数量加上归还的数量。被拒绝的归还不计算在内。 |
-| [`approval`](../examples/approval) | 每个问题都有编号。对它的回答只允许执行一次，而撤销会使此前提出的所有问题失效。 |
-| [`job`](../examples/job) | 启动次数以上限为准，每当有人额外允许时再多一次。一次尝试进行期间，在被告知失败之前不会启动别的尝试。一旦受命执行的工作进程说已完成，就不会再次启动。 |
-| [`agent`](../examples/agent) | 它请求并获准的花费总和不超过预算。同意只对所回答的问题有效：该操作、该费用，并且只有一次。停止之后它什么也得不到。 |
+| [`approval`](../examples/approval) | 每个问题都有编号。该操作必须先有问题，然后有对它的同意，并且只允许一次。撤销会使此前提出的所有问题失效。 |
+| [`job`](../examples/job) | 启动次数不超过上限，每当有人额外允许时可再多一次。一次尝试进行期间，在被告知失败之前不会启动别的尝试。一旦受命执行的工作进程说已完成，就不会再次启动。 |
+| [`agent`](../examples/agent) | 它得到的一切总和不超过预算，危险操作按实际支付的价格计算。每个危险操作都必须先有问题，然后有对它的同意，而该同意只对这个操作、这个费用有效一次。停止之后它什么也得不到。 |
 | [`order`](../examples/order) | 票最多买一次，每笔退款最多发送一次。退款既不超过价格，也不超过银行报告的已付金额，并且在收到金额正确的付款之前，既不会买票也不会退款。在此之前的取消是最终的。 |
 | [`subscription`](../examples/subscription) | 每个周期最多扣款一次，从取消到下一次恢复之间没有扣款。 |
 | [`refund`](../examples/refund) | 每次尝试最多向银行请求一次，而新的尝试需要有人确认上一次没有转出钱。在票务供应商同意之前绝不会请求。 |
@@ -279,7 +277,7 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 调用你自己的流程也一样：构建它，然后写 `Core("promo").decide("coupon 2", ["use"])`。所用的词就是它的 `src/host.rt` 中定义的词。
 
-**核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_journal.py`](../python/vow_journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单和任务的完整宿主。
+**核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_journal.py`](../python/vow_journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单、任务和审批的完整宿主。
 
 ## 哪些没有被证明
 

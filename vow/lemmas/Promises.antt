@@ -145,6 +145,17 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
       let then = settled left spends earns stays settles (step state command).0 rest (stays state command ok) in
       omega (now, then)
 
+  -- The same, with what is still left at the end. If nothing came in, nothing can be there.
+  pub accounted : (left : S → ℕ) (spends earns : C → E → ℕ) → Stays → Settles left spends earns
+      → (state : S) (history : List C) → valid state
+      → left (replay step state history) + tally spends history (effects step state history)
+          ≤ left state + tally earns history (effects step state history)
+  accounted left spends earns stays settles state [] ok = omega
+  accounted left spends earns stays settles state (command ∷ rest) ok =
+      let now = settles state command ok in
+      let then = accounted left spends earns stays settles (step state command).0 rest (stays state command ok) in
+      omega (now, then)
+
   -- "At most `limit`" for what was asked and answered together: nothing earns.
   pub spent : (left : S → ℕ) (spends : C → E → ℕ) → Stays → Settles left spends (λ _ _. 0)
       → (state : S) (history : List C) → valid state → (limit : ℕ) → left state ≤ limit

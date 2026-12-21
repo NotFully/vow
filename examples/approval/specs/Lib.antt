@@ -4,7 +4,7 @@ from RattleGenerated.Prelude use List, cond, eqb, ℕ, ⊤, ◌+◌, ◌-◌, �
 from Rattle.approval.types use Approval, Command, Effect, Stage
 use Rattle.approval.types as types
 pub from Rattle.vow.specs use effects
-pub from Rattle.vow.specs.Lemmas.Promises use Every, part, rest, total
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, rest, tally, total
 
 abbrev pub Valid : Approval → Type 0
 Valid _ = ⊤
@@ -40,6 +40,9 @@ executes _ _ = 0
 abbrev pub asks : ℕ → Effect → ℕ
 asks number (types.Effect.AskPerson other) = cond (eqb other number) 1 0
 asks _ _ = 0
+
+abbrev pub questions : ℕ → Command → Effect → ℕ
+questions number _ effect = asks number effect
 
 -- Nobody has said yes to this question.
 abbrev pub DoesntApprove : ℕ → Command → Type 0

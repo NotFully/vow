@@ -67,8 +67,6 @@ Look for a sentence with "never" or "at most" in it, about one thing that has a 
 | A limit on uses: coupons, invitations, free trials | [`coupon`](examples/coupon) |
 | Something regular that people can stop: billing, newsletters, reminders | [`subscription`](examples/subscription) |
 | Money that comes in and goes back | [`order`](examples/order), [`refund`](examples/refund) |
-| Something that a newer one replaces: a password reset link, a login code | [`subscription`](examples/subscription) |
-| Something that locks itself until a person opens it: too many wrong passwords | [`approval`](examples/approval) |
 
 `tools/new.sh NAME EXAMPLE` starts yours from a copy of any of them.
 
@@ -252,11 +250,11 @@ They are in [`Promises.antt`](vow/lemmas/Promises.antt), with comments. The code
 | Example | What is proved |
 |---|---|
 | [`coupon`](examples/coupon) | A code gives a discount no more often than its limit allows. |
-| [`booking`](examples/booking) | One customer at a time holds it, until the deadline that they were told, and until then they can confirm it. At the deadline or later they can't, unless they have asked for more time. What is confirmed goes to nobody else until its owner cancels it. |
+| [`booking`](examples/booking) | One customer at a time holds it, until the deadline that they were told, and until then they can confirm it. No hold lasts longer than your limit, however often they ask. After the deadline the answer isn't yes, unless they have confirmed or asked for more time. What is confirmed is theirs until they cancel it. |
 | [`stock`](examples/stock) | In any part of the history no more is given than there is, plus what came back. Returns that were refused don't count. |
-| [`approval`](examples/approval) | Each question has a number. The answer to one allows the action once, and a revocation ends every question that was asked before it. |
-| [`job`](examples/job) | It starts as often as the limit says, and once more for each time that a person allows it. While a try runs, nobody else starts until it is said to have failed. Once a worker that was told to run it says that it is done, nothing starts again. |
-| [`agent`](examples/agent) | What it asked for and got adds up to no more than the budget. A yes counts for the question it answers, with that action at that cost, and once. After a stop it gets nothing. |
+| [`approval`](examples/approval) | Each question has a number. The action needs the question first and a yes to it after that, and is allowed once. A revocation ends every question that was asked before it. |
+| [`job`](examples/job) | It starts at most as often as the limit says, and once more for each time that a person allows it. While a try runs, nobody else starts until it is said to have failed. Once a worker that was told to run it says that it is done, nothing starts again. |
+| [`agent`](examples/agent) | What it gets adds up to no more than the budget, with dangerous actions at the price that is paid. Each of those needs a question first and a yes to it after that, and the yes is good for that action at that cost, once. After a stop it gets nothing. |
 | [`order`](examples/order) | Tickets are bought at most once, and each refund is sent at most once. Refunds never exceed the price or what the bank reported as paid, and nothing is bought or returned before a payment of the right amount. A cancellation before that is final. |
 | [`subscription`](examples/subscription) | Each period is charged at most once, and none between a cancellation and the next resume. |
 | [`refund`](examples/refund) | The bank is asked at most once for each try, and a new try needs a person's word that the last one sent no money. It is never asked before the ticket's provider agrees. |
@@ -279,7 +277,7 @@ In the second call the host, which is your service, died after `send_back` and d
 
 Your own process works the same: build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
 
-**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_journal.py`](python/vow_journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order and a job.
+**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_journal.py`](python/vow_journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a job and an approval.
 
 ## What isn't proved
 

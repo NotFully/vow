@@ -1,18 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, ltb, ℕ, ⊤, ◌-◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use cond, eqb, leb, ltb, ℕ, ⊤, ◌&&◌, ◌-◌, ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.job.crate.needs use
     run-returns-clause-alone-goal, run-returns-clause-done-goal, run-returns-clause-each_try_once-goal,
-    run-returns-clause-limited-goal
-from Rattle.job.specs use DoesntFail, Valid, extends, runs, runs_other, runs_try, start, starts, step
+    run-returns-clause-limited-goal, run-returns-clause-one_more_once-goal
+from Rattle.job.specs use DoesntFail, Valid, extends, extends_after, runs, runs_other, runs_try, start, starts, step
 from Rattle.job.types use Command, Effect, Job, Stage
 use Rattle.job.types as types
 from Rattle.vow.specs use replay
 from Rattle.vow.specs.Lemmas.Promises use
     Affords, Hushed, Opens, Settles, Stays, always, at_most, calm_since,
-    remains, replay_valid, settled, since, still, total
+    remains, replay_valid, settled, since, spent, still, total
 from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
@@ -69,6 +69,34 @@ run-returns-clause-limited known =
     rw known.run.ensures.value (
       omega (settled step Valid (λ job. job.limit - job.tries) runs extends stays limited (start known.args.limit)
           known.args.history.now omega))
+
+-- Whether a word after this try can still allow another: only if the limit is reached with it.
+abbrev open_after : ℕ → Job → ℕ
+open_after number job = cond (ltb job.tries number || (eqb job.tries number && leb job.limit job.tries)) 1 0
+
+-- A job gives up only at its limit.
+abbrev AtLimit : Job → Type 0
+AtLimit job = elim job.stage [
+  | types.Stage.Failed ↦ job.limit ≤ job.tries
+  | types.Stage.Waiting ↦ ⊤
+  | types.Stage.Running ↦ ⊤
+  | types.Stage.Finished ↦ ⊤
+  ]
+
+abbrev Sound : Job → Type 0
+Sound job = Valid job × AtLimit job
+
+sound : Stays step Sound
+sound job command ok = (grind_qf (ok.0, ok.1), grind_qf (ok.0, ok.1))
+
+one_more : (number : ℕ) → Settles step Sound (open_after number) (extends_after number) (λ _ _. 0)
+one_more number job command ok = grind_qf (ok.0, ok.1)
+
+pub run-returns-clause-one_more_once {𝓁} : run-returns-clause-one_more_once-goal {𝓁}
+run-returns-clause-one_more_once known number =
+    rw known.run.ensures.value (
+      spent step Sound (open_after number) (extends_after number) sound (one_more number) (start known.args.limit)
+        known.args.history.now (omega, tt) 1 grind_qf)
 
 pub run-returns-clause-each_try_once {𝓁} : run-returns-clause-each_try_once-goal {𝓁}
 run-returns-clause-each_try_once known number =
