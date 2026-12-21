@@ -8,7 +8,7 @@ use vow::Process;
 pub enum Command { Use }
 
 #[derive(Clone, Copy)]
-pub enum Effect { Nothing, Discount }
+pub enum Effect { Discount, UsedUp }
 
 #[derive(Clone, Copy)]
 pub struct State { left: u32 }
@@ -24,7 +24,7 @@ impl Process for State {
         match command {
             Command::Use => {
                 if self.left == 0 {
-                    return (self, Effect::Nothing);
+                    return (self, Effect::UsedUp);
                 }
                 (State { left: self.left - 1 }, Effect::Discount)
             }
@@ -35,6 +35,7 @@ impl Process for State {
 /// This holds for every limit and every history.
 #[total]
 pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start limit) history.now }
     ensures limited { specs.total specs.discounts result ≤ limit }
 {
     vow::run(State { left: limit }, history)
@@ -43,7 +44,7 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
 fn main() -> u8 {
     let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
     match out.get(2) {
-        Some(Effect::Nothing) => 0,
+        Some(Effect::UsedUp) => 0,
         _ => 1,
     }
 }

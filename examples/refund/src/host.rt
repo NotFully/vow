@@ -12,6 +12,7 @@ fn command(line: &str) -> Option<Command> {
         "provider_refused" => Some(Command::ProviderRefused),
         "bank_done" => Some(Command::BankDone),
         "bank_failed" => Some(Command::BankFailed),
+        "not_sent" => Some(Command::NotSent),
         _ => None,
     }
 }
@@ -35,10 +36,12 @@ pub fn serve() -> io::Result<u8> {
             let Some((price, external)) = ticket else { return Ok(2) };
             for effect in refund(price, external, &history) {
                 match effect {
-                    Effect::Nothing => out.push_str("nothing\n"),
                     Effect::AskProvider => out.push_str("ask_provider\n"),
                     Effect::SendBack(amount) => out.push_str(&format!("send_back {}\n", amount)),
                     Effect::CheckByHand => out.push_str("check_by_hand\n"),
+                    Effect::GoOn => out.push_str("go_on\n"),
+                    Effect::Refused => out.push_str("refused\n"),
+                    Effect::Done => out.push_str("done\n"),
                 }
             }
             out.push_str("\n");

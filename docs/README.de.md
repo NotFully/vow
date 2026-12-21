@@ -1,6 +1,6 @@
 # vow
 
-**Beweise einen Schritt. Du bekommst jeden Verlauf.**
+**Beweise einen Schritt. Das Versprechen gilt für jeden Verlauf.**
 
 [![check](https://github.com/NotFully/vow/actions/workflows/check.yml/badge.svg)](https://github.com/NotFully/vow/actions/workflows/check.yml)
 [![license](https://img.shields.io/badge/license-Apache--2.0-blue)](../LICENSE)
@@ -8,11 +8,11 @@
 
 [English](../README.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · [Español](README.es.md) · [Português](README.pt-BR.md) · **Deutsch**
 
-`vow` ist eine Bibliothek für [Rattle](https://github.com/anthropics/rattle), die verifizierte, Rust-ähnliche Sprache von Anthropic. Sie ist für Prozesse gedacht, die ein Versprechen halten müssen: Bestellungen, Erstattungen, Abos, Gutscheine.
+`vow` ist eine Bibliothek für [Rattle](https://github.com/anthropics/rattle), die Rust-ähnliche Sprache von Anthropic, deren Compiler Beweise über deinen Code prüft. Sie ist für Prozesse gedacht, die ein Versprechen halten müssen: Bestellungen, Erstattungen, Abos, Gutscheine.
 
 - Die Tickets werden **höchstens einmal** gekauft, egal wie oft die Bank ihre Meldung wiederholt.
-- Es fließt **nicht mehr Geld** zurück, als hereinkam.
-- Nach einer Kündigung wird **nichts** mehr abgebucht.
+- Es fließt **nicht mehr Geld** zurück, als bezahlt wurde.
+- Nach einer Kündigung wird **nichts abgebucht**, bis jemand das Abo fortsetzt.
 
 Du beweist, dass ein einzelner Schritt das Versprechen hält. Die Bibliothek beweist, dass jeder Verlauf von Befehlen es hält, mit Wiederholungen, Verspätungen und Neustarts, in beliebiger Reihenfolge.
 
@@ -25,7 +25,7 @@ Du beweist, dass ein einzelner Schritt das Versprechen hält. Die Bibliothek bew
 
 Zahlungscode geht selten kaputt, wenn alles nach Plan läuft. Er geht kaputt, wenn die Bank dieselbe Meldung zweimal schickt, wenn eine Stornierung die Zahlung überholt oder wenn ein Server direkt nach einer Erstattungsanfrage abstürzt. Tests probieren einige dieser Reihenfolgen aus. Es gibt aber immer mehr Reihenfolgen als Tests.
 
-Mit `vow` schreibst du die Regel einmal auf, als Versprechen. Der Compiler beweist sie dann für jede mögliche Reihenfolge der Ereignisse, oder er weigert sich, das Programm zu bauen, und zeigt meist Werte, die sie brechen.
+Mit `vow` schreibst du die Regel einmal auf, als Versprechen. Der Compiler beweist sie dann für jede mögliche Reihenfolge der Ereignisse, oder er weigert sich, das Programm zu bauen, und zeigt oft Werte, die sie brechen.
 
 ## So funktioniert es
 
@@ -36,7 +36,7 @@ Verlauf der Befehle             →  dein Schritt  →  Aktionen
 dein Beweis über einen Schritt  →  vow           →  das Versprechen gilt für jeden Verlauf
 ```
 
-**Ein Versprechen ist ein Budget.** Jede Aktion verbraucht etwas davon, manche füllen es wieder auf, und kein Schritt darf es überziehen. „Höchstens 3 Rabatte“ ist ein Budget von 3, das nichts auffüllt. „Nie mehr erstatten, als bezahlt wurde“ ist ein leeres Budget, das nur eine Zahlung auffüllt.
+**Ein Versprechen ist ein Budget.** Jede Aktion verbraucht etwas davon, ein Befehl kann es auffüllen, und kein Schritt darf es überziehen. „Höchstens 3 Rabatte“ ist ein Budget von 3, das nichts auffüllt. „Nie mehr erstatten, als bezahlt wurde“ ist ein leeres Budget, das nur Zahlungen auffüllen.
 
 Kann kein einzelner Schritt das Budget überziehen, dann kann es auch kein Verlauf. Diesen Satz beweist `vow` für dich.
 
@@ -50,7 +50,7 @@ tools/setup.sh
 ./check.sh
 ```
 
-`setup.sh` lädt einen inoffiziellen, vorkompilierten Compiler herunter, da Anthropic keine Binärdateien veröffentlicht. Es vergleicht dessen SHA-256 mit dem Wert, den mehrere unabhängige Builds desselben Commits ergeben haben. `check.sh` dauert etwa eine Minute.
+Anthropic veröffentlicht keine Binärdateien. Deshalb lädt `setup.sh` den Compiler von [rattleup](https://github.com/mikamika06/rattleup), einem inoffiziellen Build. Es prüft den SHA-256, den [mehrere Leute](https://github.com/anthropics/rattle/issues/13) gemeldet haben, nachdem sie denselben Commit selbst gebaut hatten. `check.sh` dauert etwa eine Minute.
 
 ## Dein erster Prozess
 
@@ -60,16 +60,16 @@ Wir bauen einen Gutschein, der nur so oft Rabatt gibt, wie sein Limit erlaubt. B
 tools/new.sh promo
 ```
 
-Die fertige Fassung liegt zum Vergleichen in [`examples/coupon`](../examples/coupon).
+Sie hat drei Dateien. In jeder behältst du den Anfang und ersetzt das Ende. Die ungewohnten Zeichen kopierst du am besten von hier. Die fertige Fassung liegt in [`examples/coupon`](../examples/coupon).
 
-**1. Schreib den Schritt** in `src/main.rt`. Das ist gewöhnlicher, Rust-ähnlicher Code.
+**1. Schreib den Schritt.** Ersetze in `src/main.rt` alles unterhalb von `use vow::Process;` durch diesen Block und den darauf folgenden.
 
 ```rust
 #[derive(Clone, Copy)]
 pub enum Command { Use }
 
 #[derive(Clone, Copy)]
-pub enum Effect { Nothing, Discount }
+pub enum Effect { Discount, UsedUp }
 
 #[derive(Clone, Copy)]
 pub struct State { left: u32 }
@@ -85,7 +85,7 @@ impl Process for State {
         match command {
             Command::Use => {
                 if self.left == 0 {
-                    return (self, Effect::Nothing);
+                    return (self, Effect::UsedUp);
                 }
                 (State { left: self.left - 1 }, Effect::Discount)
             }
@@ -94,13 +94,13 @@ impl Process for State {
 }
 ```
 
-Das ersetzt die Typen und den Schritt der Vorlage.
-
-**2. Schreib das Versprechen** als Vertrag einer Funktion in derselben Datei. Er besagt: Für jedes Limit und jeden Verlauf ergeben die Rabatte zusammen nicht mehr als das Limit. `main` probiert es nur einmal aus.
+**2. Schreib die Versprechen** als Vertrag einer Funktion. `is` besagt, dass das Programm der Spezifikation folgt und im richtigen Zustand beginnt. `limited` besagt: Für jedes Limit und jeden Verlauf ergeben die Rabatte zusammen nicht mehr als das Limit. `main` probiert es nur einmal aus.
 
 ```rust
+/// This holds for every limit and every history.
 #[total]
 pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start limit) history.now }
     ensures limited { specs.total specs.discounts result ≤ limit }
 {
     vow::run(State { left: limit }, history)
@@ -109,26 +109,30 @@ pub fn decide(limit: u32, history: &[Command]) -> Vec<Effect>
 fn main() -> u8 {
     let out = decide(2, &[Command::Use, Command::Use, Command::Use]);
     match out.get(2) {
-        Some(Effect::Nothing) => 0,
+        Some(Effect::UsedUp) => 0,
         _ => 1,
     }
 }
 ```
 
-**3. Sag dasselbe in der Spezifikation**, in `specs/Lib.antt`. Diese Datei prüft ein Mensch. Sie enthält den Schritt noch einmal, diesmal als Mathematik, und das, was das Versprechen zählt. Der Build beweist, dass dein Code genau das tut.
+**3. Sag, was richtig ist.** Ersetze in `specs/Lib.antt` alles unterhalb von `Valid _ = ⊤`. Hier stehen Anfang und Schritt noch einmal, diesmal als Mathematik, und das, was das Versprechen zählt.
 
 ```antt
+abbrev pub start : ℕ → State
+start limit = record { left = limit }
+
 -- The same step as `apply`, which the build compares with the code.
 abbrev pub step : State → Command → State × Effect
 step state types.Command.Use =
-    cond (eqb state.left 0) (state, types.Effect.Nothing) (record { left = state.left - 1 }, types.Effect.Discount)
+    cond (eqb state.left 0) (state, types.Effect.UsedUp) (record { left = state.left - 1 }, types.Effect.Discount)
 
 -- What the promise counts.
 abbrev pub discounts : Effect → ℕ
-discounts = elim [ types.Effect.Discount ↦ 1 | types.Effect.Nothing ↦ 0 ]
+discounts types.Effect.Discount = 1
+discounts types.Effect.UsedUp = 0
 ```
 
-**4. Benenne das Budget und beweise einen Schritt** in `proofs/Lib.antt`. Hier ist das Budget einfach der Rest des Limits. `grind_qf` ist eine Taktik, die die Fälle selbst durchgeht.
+**4. Benenne das Budget und beweise einen Schritt.** Ersetze in `proofs/Lib.antt` alles unterhalb von `stays _ _ _ = tt`. Hier ist das Budget einfach der Rest des Limits.
 
 ```antt
 -- The budget is what is left of the limit.
@@ -142,12 +146,20 @@ limited state command ok = grind_qf
 pub decide-returns-clause-limited {𝓁} : decide-returns-clause-limited-goal {𝓁}
 decide-returns-clause-limited known =
     rw known.run.ensures.value (
-      at_most step Valid left discounts stays limited _ known.args.history.now omega known.args.limit omega)
+      at_most step Valid left discounts stays limited _ known.args.history.now tt known.args.limit omega)
 ```
 
-Die letzten Zeilen übergeben das an `at_most`, einen der Sätze der Bibliothek, der den Rest erledigt.
-
 Die Importe am Anfang dieser Datei haben noch die Namen der Vorlage. Ändere zwei davon: `notices` → `discounts`, `decide-returns-clause-once-goal` → `decide-returns-clause-limited-goal`.
+
+| Du hast geschrieben | Es bedeutet |
+|---|---|
+| `ensures` | Was immer gilt, wenn die Funktion zurückkehrt |
+| `#[total]` | Die Funktion endet immer und gerät nie in Panik |
+| `ghost` | Nur für Beweise, es landet nicht im Programm |
+| `Affords step Valid left discounts (λ _. 0)` | Kein Schritt verbraucht mehr `discounts`, als in `left` übrig ist, und kein Befehl füllt etwas auf |
+| `grind_qf`, `omega`, `tt` | „Finde den Beweis selbst“: durch Fallunterscheidung, durch Rechnen oder weil nichts zu zeigen ist |
+| `known.run.ensures.value` | Was der Vertrag von `vow::run` über diesen Aufruf zusagt |
+| `at_most` | Der Satz der Bibliothek, der von einem Schritt zu jedem Verlauf führt |
 
 Jetzt bauen und starten:
 
@@ -156,11 +168,11 @@ tools/build.py examples/promo
 bin/promo && echo works
 ```
 
-**Dann mach es kaputt.** Lass eine Einlösung nichts kosten: Schreib `left: self.left` in den Code und `left = state.left` in die Spezifikation. Beide stimmen noch überein, aber das Versprechen gilt nicht mehr, und der Build schlägt fehl:
+**Dann mach es kaputt.** Lass eine Einlösung nichts kosten: Schreib `left: self.left` in den Code und `left = state.left` in die Spezifikation. Beide stimmen noch überein, aber das Versprechen gilt nicht mehr, und der Build schlägt fehl. Gekürzt:
 
 ```text
-[FAILED] promo theorem 2.6s
-24 | limited state command ok = grind_qf
+[FAILED] promo theorem 4.2s
+23 | limited state command ok = grind_qf
       The hypotheses hold, and the goal fails, where it asks for
       `left (step state command).0 + discounts (step state command).1 ≤ left state + 0`,
       at `left (step state command).0` = `1`, `discounts (step state command).1` = `1`,
@@ -174,9 +186,11 @@ Den Fall hat er selbst gefunden: Eine Einlösung ist übrig, ein Rabatt wird geg
 | Versprechen | Satz | Was du über einen Schritt beweist |
 |---|---|---|
 | Höchstens *N*-mal | `at_most` | Jede Aktion passt in den Rest von *N* |
-| Nicht mehr hinaus als herein | `covered` | Das Budget ist anfangs leer, und nur Einnahmen füllen es auf |
+| Nicht mehr hinaus als herein | `covered` | Aktionen verbrauchen nur, was Befehle eingebracht haben |
+| Höchstens *N*, plus was Befehle erlauben | `kept` | Dasselbe, aber am Anfang ist schon etwas da |
 | Stille nach einem Befehl | `silent` | Der Befehl beginnt die Stille, und kein erlaubter Befehl bricht sie |
-| Stille bis zu einem Befehl | `still` | Dasselbe, von Anfang an |
+| Stille bis zu einem Befehl | `until` | Dasselbe, von Anfang an |
+| Spätere Befehle ändern frühere Antworten nie | `earlier` | Nichts: Das gilt für jeden Prozess |
 | Ein Neustart ändert nichts | `resumes` | Nichts: Das gilt für jeden Prozess |
 
 Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promises.antt). Der Code steht in [`lib.rt`](../vow/src/lib.rt): der Trait `Process`, `run`, das aus einem Verlauf Aktionen macht, und `recover`, das daraus einen Zustand macht.
@@ -185,12 +199,12 @@ Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promise
 
 | Beispiel | Was bewiesen ist |
 |---|---|
-| [`coupon`](../examples/coupon) | Ein Code gibt nicht mehr Rabatte, als sein Limit erlaubt. |
-| [`order`](../examples/order) | Tickets werden höchstens einmal gekauft. Erstattungen übersteigen nie das Bezahlte. |
-| [`subscription`](../examples/subscription) | Jeder Zeitraum wird höchstens einmal abgebucht, und keiner zwischen Kündigung und Fortsetzung. |
-| [`refund`](../examples/refund) | Die Bank wird höchstens einmal beauftragt, höchstens über den Preis, und nie, bevor der Ticketanbieter zustimmt. |
+| [`coupon`](../examples/coupon) | Ein Code gibt nicht öfter Rabatt, als sein Limit erlaubt. |
+| [`order`](../examples/order) | Tickets werden höchstens einmal gekauft, und jede Erstattung wird höchstens einmal gesendet. Erstattungen übersteigen weder den Preis noch das, was die Bank als bezahlt gemeldet hat, und vor einer Zahlung in richtiger Höhe wird nichts gekauft oder erstattet. |
+| [`subscription`](../examples/subscription) | Jeder Zeitraum wird höchstens einmal abgebucht, und keiner zwischen einer Kündigung und der nächsten Fortsetzung. |
+| [`refund`](../examples/refund) | Die Bank wird höchstens einmal beauftragt, und einmal mehr für jede Bestätigung eines Menschen, dass das Geld nie abging. Nie geschieht das, bevor der Ticketanbieter zustimmt. |
 
-Lies jeweils `specs/Lib.antt` und die `ensures`-Zeilen in `src/main.rt`. Den Rest prüft die Maschine.
+Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` und dann `specs/Lib.antt`: was die Versprechen zählen, und den Schritt. Dass der Code dasselbe tut, prüft die Maschine.
 
 ## Aus deinem Dienst nutzen
 
@@ -204,54 +218,70 @@ refund.decide("external 5000", ["next", "provider_accepted", "next"])          #
 refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand",)
 ```
 
-Beim zweiten Aufruf ist der Host nach `send_back` abgestürzt und weiß nicht, ob der Auftrag bei der Bank ankam. Der Kern beauftragt die Bank nicht noch einmal, sondern lässt einen Menschen nachsehen.
+Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt und weiß nicht, ob der Auftrag bei der Bank ankam. Der Kern beauftragt die Bank nicht noch einmal, sondern lässt einen Menschen nachsehen.
 
-Der Host, also dein Dienst, muss eine Reihenfolge einhalten: **Befehl speichern, Kern fragen, Aktion ausführen.** Das ist der Kern von [`example_host.py`](../python/example_host.py), das du direkt starten kannst:
+**Der Kern ist nur so gut wie der Host um ihn herum.** Vier Regeln sorgen dafür, dass die Versprechen auch außerhalb gelten:
+
+1. **Speichere den Befehl und hole seine Entscheidung in einer Transaktion, unter einer Sperre.** Sonst lesen zwei Worker denselben Verlauf, und beide senden das Geld.
+2. **Führe nur die Aktion deines eigenen Befehls aus.** Die anderen gehören denen, die sie gespeichert haben.
+3. **Gib jedem eingehenden Befehl einen Schlüssel**, etwa die ID eines Webhooks, und speichere ihn nur einmal.
+4. **Plane den Absturz zwischen Entscheiden und Ausführen ein.** Nimmt die Gegenseite einen Idempotenzschlüssel an, führe die Aktion mit demselben Schlüssel noch einmal aus. Wenn nicht, wiederhole sie nie und lass einen Menschen nachsehen.
+
+[`vow_journal.py`](../python/vow_journal.py) erledigt die ersten drei mit SQLite. Das ist ein vollständiger Host für Erstattungen aus [`example_host.py`](../python/example_host.py), das beide Antworten auf die vierte Regel zeigt:
 
 ```python
-def refund(db, ticket, price, provider, bank):
-    """Starts a refund, or goes on with one that a crash cut short."""
+def refund(journal, ticket, price, provider, bank):
+    """Refunds a ticket, or goes on with a refund that a crash cut short. Any number of workers may call it.
+
+    `provider` has to say yes again about a ticket that it has already taken back.
+    `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
+    """
+    command = "next"
     while True:
-        store(db, ticket, "next")  # 1. store the command
-        effect = core.decide(f"external {price}", history(db, ticket))  # 2. ask the core
-        if effect[0] == "ask_provider":  # 3. perform the effect, and store the answer
-            accepted = provider(ticket)
-            store(db, ticket, "provider_accepted" if accepted else "provider_refused")
-            if not accepted:
-                return "refused"
+        effect = journal.tell(ticket, f"external {price}", command).effect
+        if effect[0] == "ask_provider":
+            command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            store(db, ticket, "bank_done" if bank(ticket, effect[1]) else "bank_failed")
-            return "sent"
-        elif effect[0] == "check_by_hand":
-            return "a person has to ask the bank"
+            command = "bank_done" if bank(ticket, effect[1]) else "bank_failed"
+        elif effect[0] == "go_on":
+            command = "next"
         else:
-            return "finished before"
+            return effect[0]  # done, refused or check_by_hand
 ```
 
-Stürzt das irgendwo ab, ruf es einfach noch einmal auf. Der Kern macht anhand der gespeicherten Befehle weiter.
+[`test_hosts.py`](../tests/test_hosts.py) lässt diese Hosts an jeder Stelle abstürzen und zwei Worker 300-mal gegeneinander laufen. Eine frühere Fassung dieser README hatte keine Sperre und sendete das Geld zweimal.
 
 ## Was nicht bewiesen ist
 
-- **Der Host.** Der Kern entscheidet nur. Er kann nicht wissen, ob ein Befehl gespeichert oder eine Aktion ausgeführt wurde. Aktionen, die nach einem Absturz offen sind, muss also der Host bemerken.
-- **Was du nicht versprochen hast.** Auch ein schwaches Versprechen lässt sich beweisen. Lies die Verträge und mach deinen Code absichtlich kaputt, wie [`test_mutants.py`](../tests/test_mutants.py) es tut.
+- **Dass etwas Gutes geschieht.** Die Versprechen sagen, was nie geschieht. Ein Programm, das alles ablehnt, würde sie halten. Nur `is` schließt das aus, und es ist so gut wie der Schritt in der Spezifikation. Lies also auch den.
+- **Der Host.** Der Kern entscheidet nur. Die Beispiel-Hosts sind getestet, nicht bewiesen.
+- **Was du nicht versprochen hast.** Mach deinen Code absichtlich kaputt, wie [`test_mutants.py`](../tests/test_mutants.py) es tut, und sieh nach, ob ein Versprechen es bemerkt.
 - **Der Text um den Kern herum.** Für `host.rt` ist Speichersicherheit bewiesen. Dass es das Richtige liest und ausgibt, ist nur getestet.
 - **Rattle.** Du vertraust seinem Frontend, seinem Beweisprüfer und seinem x86-Modell, die [bekannte Lücken haben](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), und hier auch dem vorkompilierten Compiler und den darin mitgelieferten Beweisen der Standardbibliothek.
+
+Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an einen Menschen. Ein Zeitraum, der nach einem späteren eintrifft, wird aufgegeben. Eine verspätete Fortsetzung setzt das Abo fort, wenn kein Schlüssel sie abfängt.
 
 ## Häufige Fragen
 
 **Kann ich das produktiv einsetzen?** Nicht, um über echtes Geld zu entscheiden. Du kannst es neben deinem eigenen Code laufen lassen, beide vergleichen und Abweichungen protokollieren.
 
-**Muss ich Beweise schreiben können?** Weniger, als man befürchtet. In den Beispielen ist fast jede Aussage über einen Schritt ein einziger Taktikaufruf, und der Rest steht schon in der Vorlage. Schwierig ist, das richtige Versprechen und Budget zu wählen.
+**Ist das eine neue Idee?** Nein. Es ist eine induktive Invariante über einem Zustandsautomaten. So etwas beweist man seit Langem in TLA+, Dafny, Coq und Lean, und die Form eines Prozesses ähnelt dem [Decider](https://equinox-project.github.io/equinox-js/docs/core-concepts/decider) aus dem Event Sourcing. In Rattle beweist [pest](https://github.com/elecnix/pest) „nur einmal gefragt“ für sein eigenes Journal, und [rattle-ledger](https://github.com/asdat/rattle-ledger) prüft Erstattungen mit Z3. `vow` verpackt die Technik so, dass du einen Schritt beweist und ein Programm bekommst.
 
-**Warum nicht einfach Tests?** Mach beides. Tests prüfen die Verläufe, an die du gedacht hast. Ein Beweis deckt alle ab, aber nur für das, was du versprochen hast.
+**Warum steht der Schritt zweimal da?** Einmal zum Ausführen und einmal zum Lesen. Der Build beweist, dass beide übereinstimmen, und fängt so Flüchtigkeitsfehler ab. Einen Fehler, der in beiden steckt, findet er nicht. Dafür sind die Versprechen da.
 
-**Ist das schnell?** Ein Aufruf aus Python dauert auf einem Laptop etwa eine halbe Millisekunde, fast nur für den Programmstart. Jeder Aufruf spielt den ganzen Verlauf erneut ab. Das passt also zu einer Bestellung mit Dutzenden Befehlen, nicht zu einem Protokoll mit Millionen.
+**Muss ich Beweise schreiben können?** Weniger, als man befürchtet. In den Beispielen ist fast jede Aussage über einen Schritt ein einziger Taktikaufruf. Schwierig ist, das richtige Versprechen und Budget zu wählen.
+
+**Warum nicht einfach Tests?** Mach beides. Auch Zufallstests prüfen nur einige Verläufe. Ein Beweis deckt alle ab, aber nur für das, was du versprochen hast.
+
+**Wie rufe ich meinen eigenen Prozess aus Python auf?** Kopiere `src/host.rt` aus [`examples/subscription`](../examples/subscription), ändere die Wörter, die es liest und ausgibt, und ruf es wie in diesem Beispiel aus `main` auf.
+
+**Ist das schnell?** Ein Aufruf aus Python dauert etwa eine Millisekunde, fast nur für den Programmstart. Jeder Aufruf spielt den ganzen Verlauf erneut ab. Das passt also zu einer Bestellung mit Dutzenden Befehlen, nicht zu einem Protokoll mit Millionen.
 
 **Kann der Zustand eine Liste enthalten?** Noch nicht, denn Zustände und Befehle müssen `Copy` sein. Nimm stattdessen einen Prozess pro Element, wie `refund` pro Ticket.
 
 **Was ist mit macOS, Windows oder ARM?** Das wird hier nicht unterstützt.
 
-**Ein Beweis schlägt fehl, und ich sehe nicht, warum.** Schau zuerst auf die Werte in der Meldung, denn oft sind sie ein echter Fehler. Sind sie unmöglich, fehlt dem Beweis eine Tatsache: Schreib sie in `Valid`, also in das, was für den Zustand immer gilt. Rattles eigene [Anleitung zum Beweisen](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) ist ein gutes Nachschlagewerk.
+**Ein Beweis schlägt fehl, und ich sehe nicht, warum.** Schau zuerst auf die Werte in der Meldung, denn oft sind sie ein echter Fehler. Sind sie unmöglich, fehlt dem Beweis eine Tatsache. Setz sie an die Stelle von `Valid`, wie `Costs` im [Beweis von `refund`](../examples/refund/proofs/Lib.antt). Rattles eigene [Anleitung zum Beweisen](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) ist ein gutes Nachschlagewerk.
 
 ## Aufbau
 
@@ -259,8 +289,8 @@ Stürzt das irgendwo ab, ruf es einfach noch einmal auf. Der Kern macht anhand d
 |---|---|
 | `vow/` | Die Bibliothek: Code, Spezifikationen, Lemmata und Beweise |
 | `examples/`, `template/` | Die Prozesse von oben und der Anfang für deinen |
-| `python/` | Der Client und ein Beispiel für einen Host |
-| `tests/` | Zufällige Verläufe gegen einfache Modelle, fehlerhafte Eingaben und eingebaute Fehler |
+| `python/` | Der Client, das Journal und die Beispiel-Hosts |
+| `tests/` | Zufällige Verläufe gegen einfache Modelle, Abstürze und Wettläufe, eingebaute Fehler |
 | `tools/` | Das Installationsskript, das Vorlagenwerkzeug und ein Build ohne Bazel |
 
 `./check.sh` beweist und testet alles. `./check.sh --full` baut zusätzlich Fehler ein, von denen jeder abgelehnt werden muss.

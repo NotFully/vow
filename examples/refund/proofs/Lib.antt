@@ -1,64 +1,68 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use refl, ℕ, ⊤, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.refund.crate.needs use
     refund-returns-clause-money-goal, refund-returns-clause-once-goal, refund-returns-clause-provider_first-goal
-from Rattle.refund.specs use IsntAccepted, Valid, asks_bank, sent, step
+from Rattle.refund.specs use IsntAccepted, Valid, allows_retry, asks_bank, not_sent, sent, start, step
 from Rattle.refund.types use Command, Effect, Refund, Stage
 use Rattle.refund.types as types
-from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, at_most, still
-from std.Logic use inl, inr
-from std.Path use ap, ◌∙◌
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, kept, until
+from std.Path use ◌∙◌
 
 pub ruleset default_tactic = auto
 
--- What may still go to the bank: all of it until the bank is asked, and then nothing.
-abbrev before_bank : Stage → ℕ → ℕ
-before_bank types.Stage.New amount = amount
-before_bank types.Stage.Asked amount = amount
-before_bank types.Stage.Accepted amount = amount
-before_bank types.Stage.AtBank _ = 0
-before_bank types.Stage.Closed _ = 0
-
 stays : Stays step Valid
-stays _ _ _ = omega
+stays _ _ _ = tt
 
-once : Affords step Valid (λ it. before_bank it.stage 1) asks_bank (λ _. 0)
+-- What may still go to the bank: `amount` until the bank is asked, and then nothing.
+abbrev before_bank : Stage → ℕ → ℕ
+before_bank types.Stage.AtBank _ = 0
+before_bank types.Stage.Done _ = 0
+before_bank _ amount = amount
+
+once : Affords step Valid (λ it. before_bank it.stage 1) asks_bank allows_retry
 once it command ok = grind_qf
 
-money : Affords step Valid (λ it. before_bank it.stage it.price) sent (λ _. 0)
-money it command ok = grind_qf
+-- The price never changes, which the money's budget needs.
+abbrev Costs : ℕ → Refund → Type 0
+Costs price it = it.price ≡ price
+
+costs : (price : ℕ) → Stays step (Costs price)
+costs price it command same = grind_qf
+
+money : (price : ℕ) → Affords step (Costs price) (λ it. before_bank it.stage it.price) sent (not_sent price)
+money price it command same = grind_qf
 
 -- Without the provider's word a refund doesn't get past `Asked`.
 abbrev Waits : Stage → Type 0
-Waits = elim [
-  | types.Stage.New ↦ 0 ≤ 0
-  | types.Stage.Asked ↦ 0 ≤ 0
-  | types.Stage.Accepted ↦ 1 ≤ 0
-  | types.Stage.AtBank ↦ 1 ≤ 0
-  | types.Stage.Closed ↦ 1 ≤ 0
-  ]
+Waits types.Stage.New = ⊤
+Waits types.Stage.Asked = ⊤
+Waits _ = ⊥
 
 waiting : Hushed step Valid (λ it. Waits it.stage) IsntAccepted asks_bank
 waiting it command ok calm allowed = (grind_qf, grind_qf)
 
+start_left : (price : ℕ) (external : _) (amount : ℕ) → before_bank (start price external).stage amount ≡ amount
+start_left price external amount = grind_qf
+
 pub refund-returns-clause-once {𝓁} : refund-returns-clause-once-goal {𝓁}
 refund-returns-clause-once known =
-    rw known.run.ensures.value (
-      at_most step Valid (λ it. before_bank it.stage 1) asks_bank stays once _ known.args.history.now omega 1 grind_qf)
+    let first = start known.args.price known.args.external in
+    let bound = kept step Valid (λ it. before_bank it.stage 1) asks_bank allows_retry stays once first
+          known.args.history.now tt in
+    grind_qf (known.run.ensures.value, bound, start_left known.args.price known.args.external 1)
 
 pub refund-returns-clause-money {𝓁} : refund-returns-clause-money-goal {𝓁}
 refund-returns-clause-money known =
-    rw known.run.ensures.value (
-      at_most step Valid (λ it. before_bank it.stage it.price) sent stays money _ known.args.history.now omega
-        known.args.price grind_qf)
+    let price = known.args.price in
+    let first = start price known.args.external in
+    let bound = kept step (Costs price) (λ it. before_bank it.stage it.price) sent (not_sent price) (costs price)
+          (money price) first known.args.history.now refl in
+    grind_qf (known.run.ensures.value, bound, start_left price known.args.external price)
 
 pub refund-returns-clause-provider_first {𝓁} : refund-returns-clause-provider_first-goal {𝓁}
-refund-returns-clause-provider_first known external never =
-    rw known.run.ensures.value (
-      still step Valid (λ it. Waits it.stage) IsntAccepted asks_bank stays waiting _ known.args.history.now omega
-        grind_qf never)
+refund-returns-clause-provider_first known external before after is never =
+    rw (known.run.ensures.value, is) (
+      until step Valid (λ it. Waits it.stage) IsntAccepted asks_bank stays waiting _ before after tt grind_qf never)

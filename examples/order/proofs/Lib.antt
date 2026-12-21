@@ -1,41 +1,80 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use cond, false, ltb, refl, ℕ, ◌-◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto
-from Rattle.order.crate.needs use settle-returns-clause-money-goal, settle-returns-clause-once-goal
-from Rattle.order.specs use Valid, bought, received, sent, step
+from Rattle.order.crate.needs use
+    settle-returns-clause-capped-goal, settle-returns-clause-each_refund_once-goal, settle-returns-clause-money-goal,
+    settle-returns-clause-once-goal, settle-returns-clause-paid_first-goal
+from Rattle.order.specs use IsntPayment, Valid, bought, moves_money, received, sends, sent, step
 from Rattle.order.types use Command, Effect, Order
 use Rattle.order.types as types
-from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, at_most, covered
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, at_most, covered, until
+from std.Path use ◌∙◌
 
 pub ruleset default_tactic = auto
 
--- Everything from here on is about one step.
 stays : Stays step Valid
 stays order (types.Command.Pay _ _) ok = grind
 stays order types.Command.Cancel ok = grind
-stays order (types.Command.Refund _) ok = grind
+stays order (types.Command.Refund _ _) ok = grind
 
+-- The tickets can be bought as long as nobody has paid.
 once : Affords step Valid (λ order. cond order.paid 0 1) bought (λ _. 0)
 once order (types.Command.Pay _ _) ok = grind
 once order types.Command.Cancel ok = grind
-once order (types.Command.Refund _) ok = grind
+once order (types.Command.Refund _ _) ok = grind
 
+-- A refund can be sent as long as its number is ahead of the last one.
+each_once : (number : ℕ) → Affords step Valid (λ order. cond (ltb order.refunds number) 1 0) (sends number) (λ _. 0)
+each_once number order (types.Command.Pay _ _) ok = grind
+each_once number order types.Command.Cancel ok = grind
+each_once number order (types.Command.Refund _ _) ok = grind
+
+capped : Affords step Valid (λ order. order.due - order.refunded) sent (λ _. 0)
+capped order (types.Command.Pay _ _) ok = grind
+capped order types.Command.Cancel ok = grind
+capped order (types.Command.Refund _ _) ok = grind
+
+-- Money can go back once it has come in: a payment earns it.
 money : Affords step Valid (λ order. cond order.paid (order.due - order.refunded) 0) sent received
 money order (types.Command.Pay _ _) ok = grind
 money order types.Command.Cancel ok = grind
-money order (types.Command.Refund _) ok = grind
+money order (types.Command.Refund _ _) ok = grind
+
+abbrev Waits : ℕ → Order → Type 0
+Waits due order = (order.paid ≡ false) × (order.due ≡ due)
+
+waiting : (due : ℕ) → Hushed step Valid (Waits due) (IsntPayment due) moves_money
+waiting due order (types.Command.Pay _ _) ok calm other = (grind, grind)
+waiting due order types.Command.Cancel ok calm other = (grind, grind)
+waiting due order (types.Command.Refund _ _) ok calm other = (grind, grind)
 
 pub settle-returns-clause-once {𝓁} : settle-returns-clause-once-goal {𝓁}
-settle-returns-clause-once known = 
+settle-returns-clause-once known =
     rw known.run.ensures.value (
       at_most step Valid (λ order. cond order.paid 0 1) bought stays once _ known.args.history.now omega 1 omega)
 
+pub settle-returns-clause-each_refund_once {𝓁} : settle-returns-clause-each_refund_once-goal {𝓁}
+settle-returns-clause-each_refund_once known number =
+    rw known.run.ensures.value (
+      at_most step Valid (λ order. cond (ltb order.refunds number) 1 0) (sends number) stays (each_once number) _
+        known.args.history.now omega 1 grind)
+
+pub settle-returns-clause-capped {𝓁} : settle-returns-clause-capped-goal {𝓁}
+settle-returns-clause-capped known =
+    rw known.run.ensures.value (
+      at_most step Valid (λ order. order.due - order.refunded) sent stays capped _ known.args.history.now omega
+        known.args.due omega)
+
 pub settle-returns-clause-money {𝓁} : settle-returns-clause-money-goal {𝓁}
-settle-returns-clause-money known = 
+settle-returns-clause-money known =
     rw known.run.ensures.value (
       covered step Valid (λ order. cond order.paid (order.due - order.refunded) 0) sent received stays money _
         known.args.history.now omega refl)
+
+pub settle-returns-clause-paid_first {𝓁} : settle-returns-clause-paid_first-goal {𝓁}
+settle-returns-clause-paid_first known before after is unpaid =
+    rw (known.run.ensures.value, is) (
+      until step Valid (Waits known.args.due) (IsntPayment known.args.due) moves_money stays
+        (waiting known.args.due) _ before after omega (refl, refl) unpaid)

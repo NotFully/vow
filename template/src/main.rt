@@ -8,7 +8,7 @@ use vow::Process;
 pub enum Command { Send }
 
 #[derive(Clone, Copy)]
-pub enum Effect { Nothing, Notice }
+pub enum Effect { Notice, SentBefore }
 
 #[derive(Clone, Copy)]
 pub struct State { sent: bool }
@@ -24,7 +24,7 @@ impl Process for State {
         match command {
             Command::Send => {
                 if self.sent {
-                    return (self, Effect::Nothing);
+                    return (self, Effect::SentBefore);
                 }
                 (State { sent: true }, Effect::Notice)
             }
@@ -35,6 +35,7 @@ impl Process for State {
 /// The promises: they hold for every history of commands.
 #[total]
 pub fn decide(history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step specs.start history.now }
     ensures once { specs.total specs.notices result ≤ 1 }
 {
     vow::run(State { sent: false }, history)
@@ -42,5 +43,8 @@ pub fn decide(history: &[Command]) -> Vec<Effect>
 
 fn main() -> u8 {
     let out = decide(&[Command::Send, Command::Send]);
-    if out.len() == 2 { 0 } else { 1 }
+    match out.get(1) {
+        Some(Effect::SentBefore) => 0,
+        _ => 1,
+    }
 }

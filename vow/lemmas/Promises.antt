@@ -1,98 +1,127 @@
--- A promise is a budget. Each effect spends some of it, may earn some, and no step can overdraw it.
--- "At most once" is a budget of 1 that nothing earns. "Never refund more than was paid" is a budget
--- of 0 that only a payment earns.
-from RattleGenerated.Prelude use List, [], drop, length, refl, ℕ, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
-from std.Path use ap
+-- What a user of the library proves with: facts about one step become facts about every history.
+from RattleGenerated.Prelude use List, [], drop, length, refl, take, ℕ, ⊤, ◌++◌, ◌+◌, ◌∷◌, ◌≡◌, ◌≤◌
+from std.Path use ap, ◌∙◌
 from Rattle.vow.specs use effects, replay
 
--- The sum of a number over all effects.
-abbrev pub total : {E : Type 0} → (E → ℕ) → List E → ℕ
+-- The sum of a number over a list, of effects or of commands.
+abbrev pub total : {A : Type 0} → (A → ℕ) → List A → ℕ
 total _ [] = 0
-total count (effect ∷ rest) = count effect + total count rest
+total count (first ∷ rest) = count first + total count rest
 
-mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
-  -- What one step has to meet.
-  abbrev pub Stays : Type 0
-  Stays = (state : S) (command : C) → valid state → valid (step state command).0
-
-  abbrev pub Affords : (left : S → ℕ) (spends earns : E → ℕ) → Type 0
-  Affords left spends earns =
-      (state : S) (command : C) → valid state
-      → left (step state command).0 + spends (step state command).1
-          ≤ left state + earns (step state command).1
-
-  -- Then every history meets it.
-  pub kept : (left : S → ℕ) (spends earns : E → ℕ) → Stays → Affords left spends earns
-      → (state : S) (history : List C) → valid state
-      → total spends (effects step state history) ≤ left state + total earns (effects step state history)
-  kept left spends earns stays affords state [] ok = omega
-  kept left spends earns stays affords state (command ∷ rest) ok =
-      let now = affords state command ok in
-      let later = kept left spends earns stays affords (step state command).0 rest (stays state command ok) in
-      omega (now, later)
-
-nothing_earned : {E : Type 0} (out : List E) → total (λ _. 0) out ≡ 0
-nothing_earned [] = refl
-nothing_earned (_ ∷ rest) = omega (nothing_earned rest)
-
--- The same for a budget that nothing earns, such as "at most once".
-pub at_most : {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) (left : S → ℕ) (spends : E → ℕ)
-    → Stays step valid → Affords step valid left spends (λ _. 0)
-    → (state : S) (history : List C) → valid state → (limit : ℕ) → left state ≤ limit
-    → total spends (effects step state history) ≤ limit
-at_most step valid left spends stays affords state history ok limit enough =
-    omega (kept step valid left spends (λ _. 0) stays affords state history ok,
-      nothing_earned (effects step state history), enough)
-
--- The same for a budget that starts empty, such as "no more goes out than came in".
-pub covered : {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) (left : S → ℕ) (spends earns : E → ℕ)
-    → Stays step valid → Affords step valid left spends earns
-    → (state : S) (history : List C) → valid state → left state ≡ 0
-    → total spends (effects step state history) ≤ total earns (effects step state history)
-covered step valid left spends earns stays affords state history ok empty =
-    omega (kept step valid left spends earns stays affords state history ok, empty)
-
--- Every command of a history is of some kind, such as "not a resume".
+-- Every command of a list is of some kind, such as "not a resume".
 abbrev pub Every : {C : Type 0} → (C → Type 0) → List C → Type 0
-Every _ [] = 0 ≤ 0
+Every _ [] = ⊤
 Every Is (command ∷ rest) = Is command × Every Is rest
 
--- The second kind of promise is silence: after one command, some effect is over for good, or until
--- a command that isn't `allowed` ends it.
-mod _ {S C E : Type 0} (step : S → C → S × E) (valid quiet : S → Type 0) (allowed : C → Type 0)
-    (spends : E → ℕ) where
-  -- What one step has to meet: the command that stops it, and those that come later.
-  abbrev pub Stops : C → Type 0
-  Stops stop =
-      (state : S) → valid state → quiet (step state stop).0 × (spends (step state stop).1 ≡ 0)
+-- The part of the answer that belongs to `segment`, in a history that has `before` in front of it.
+abbrev pub part : {C E : Type 0} → (before segment : List C) → List E → List E
+part before segment out = take (length segment) (drop (length before) out)
 
-  abbrev pub Hushed : Type 0
-  Hushed =
-      (state : S) (command : C) → valid state → quiet state → allowed command
-      → quiet (step state command).0 × (spends (step state command).1 ≡ 0)
+-- ## Splitting a history
 
-  -- As long as nothing but `allowed` commands come, a quiet state stays silent.
-  pub still : Stays step valid → Hushed → (state : S) (after : List C) → valid state → quiet state → Every allowed after
-      → total spends (effects step state after) ≡ 0
-  still stays hushed state [] ok calm every = refl
-  still stays hushed state (command ∷ rest) ok calm every =
-      let now = hushed state command ok calm every.0 in
-      omega (now.1, still stays hushed (step state command).0 rest (stays state command ok) now.0 every.1)
+-- What comes later never changes what was answered before.
+pub earlier : {S C E : Type 0} (step : S → C → S × E) (state : S) (before after : List C)
+    → take (length before) (effects step state (before ++ after)) ≡ effects step state before
+earlier step state [] after = refl
+earlier step state (command ∷ rest) after =
+    ap (λ out. (step state command).1 ∷ out) (earlier step (step state command).0 rest after)
 
-  -- `drop (length before)` leaves what came out for the stop and all that follows it.
-  pub silent : Stays step valid → (stop : C) → Stops stop → Hushed
-      → (state : S) (before after : List C) → valid state → Every allowed after
-      → total spends (drop (length before) (effects step state (before ++ (stop ∷ after)))) ≡ 0
-  silent stays stop stops hushed state [] after ok every =
-      let now = stops state ok in
-      omega (now.1, still stays hushed (step state stop).0 after (stays state stop ok) now.0 every)
-  silent stays stop stops hushed state (command ∷ rest) after ok every =
-      silent stays stop stops hushed (step state command).0 rest after (stays state command ok) every
+-- The rest of the answer is that of a process which starts from the recovered state.
+pub later : {S C E : Type 0} (step : S → C → S × E) (state : S) (before after : List C)
+    → drop (length before) (effects step state (before ++ after)) ≡ effects step (replay step state before) after
+later step state [] after = refl
+later step state (command ∷ rest) after = later step (step state command).0 rest after
 
--- A restart loses nothing: going on from the recovered state is going on.
+-- So a restart loses nothing: going on from the recovered state is going on.
 pub resumes : {S C E : Type 0} (step : S → C → S × E) (state : S) (before after : List C)
     → effects step state (before ++ after)
       ≡ effects step state before ++ effects step (replay step state before) after
 resumes step state [] after = refl
 resumes step state (command ∷ rest) after =
     ap (λ out. (step state command).1 ∷ out) (resumes step (step state command).0 rest after)
+
+mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
+  -- A step keeps what is always true of a state.
+  abbrev pub Stays : Type 0
+  Stays = (state : S) (command : C) → valid state → valid (step state command).0
+
+  pub replay_valid : Stays → (state : S) (history : List C) → valid state → valid (replay step state history)
+  replay_valid stays state [] ok = ok
+  replay_valid stays state (command ∷ rest) ok =
+      replay_valid stays (step state command).0 rest (stays state command ok)
+
+  -- ## Budgets
+  -- An effect may spend some of what is `left`, a command may earn some, and no step can overdraw it.
+  -- It is the commands that earn, so a program can't vouch for its own income.
+  abbrev pub Affords : (left : S → ℕ) (spends : E → ℕ) (earns : C → ℕ) → Type 0
+  Affords left spends earns =
+      (state : S) (command : C) → valid state
+      → left (step state command).0 + spends (step state command).1 ≤ left state + earns command
+
+  pub kept : (left : S → ℕ) (spends : E → ℕ) (earns : C → ℕ) → Stays → Affords left spends earns
+      → (state : S) (history : List C) → valid state
+      → total spends (effects step state history) ≤ left state + total earns history
+  kept left spends earns stays affords state [] ok = omega
+  kept left spends earns stays affords state (command ∷ rest) ok =
+      let now = affords state command ok in
+      let then = kept left spends earns stays affords (step state command).0 rest (stays state command ok) in
+      omega (now, then)
+
+  -- "At most `limit`": nothing earns.
+  pub at_most : (left : S → ℕ) (spends : E → ℕ) → Stays → Affords left spends (λ _. 0)
+      → (state : S) (history : List C) → valid state → (limit : ℕ) → left state ≤ limit
+      → total spends (effects step state history) ≤ limit
+  at_most left spends stays affords state history ok limit enough =
+      omega (kept left spends (λ _. 0) stays affords state history ok, nothing_earned history, enough)
+    where
+      nothing_earned : (history : List C) → total (λ _. 0) history ≡ 0
+      nothing_earned [] = refl
+      nothing_earned (_ ∷ rest) = omega (nothing_earned rest)
+
+  -- "No more out than in": nothing is left at the start.
+  pub covered : (left : S → ℕ) (spends : E → ℕ) (earns : C → ℕ) → Stays → Affords left spends earns
+      → (state : S) (history : List C) → valid state → left state ≡ 0
+      → total spends (effects step state history) ≤ total earns history
+  covered left spends earns stays affords state history ok empty =
+      omega (kept left spends earns stays affords state history ok, empty)
+
+  -- ## Silence
+  -- While a state is `quiet` and only `allowed` commands come, some effect doesn't.
+  mod _ (quiet : S → Type 0) (allowed : C → Type 0) (spends : E → ℕ) where
+    abbrev pub Hushed : Type 0
+    Hushed =
+        (state : S) (command : C) → valid state → quiet state → allowed command
+        → quiet (step state command).0 × (spends (step state command).1 ≡ 0)
+
+    -- This command makes any state quiet.
+    abbrev pub Stops : C → Type 0
+    Stops stop = (state : S) → valid state → quiet (step state stop).0 × (spends (step state stop).1 ≡ 0)
+
+    pub still : Stays → Hushed → (state : S) (history : List C) → valid state → quiet state
+        → Every allowed history → total spends (effects step state history) ≡ 0
+    still stays hushed state [] ok calm every = refl
+    still stays hushed state (command ∷ rest) ok calm every =
+        let now = hushed state command ok calm every.0 in
+        omega (now.1, still stays hushed (step state command).0 rest (stays state command ok) now.0 every.1)
+
+    -- Silence from the start, for as long as only allowed commands came, whatever comes `after`.
+    pub until : Stays → Hushed → (state : S) (before after : List C) → valid state → quiet state
+        → Every allowed before
+        → total spends (take (length before) (effects step state (before ++ after))) ≡ 0
+    until stays hushed state before after ok calm every =
+        rw (earlier step state before after) (still stays hushed state before ok calm every)
+
+    -- Silence from `stop` on, for as long as only allowed commands came, whatever comes `after`.
+    pub silent : Stays → (stop : C) → Stops stop → Hushed
+        → (state : S) (before during after : List C) → valid state → Every allowed during
+        → total spends (part before (stop ∷ during) (effects step state (before ++ ((stop ∷ during) ++ after)))) ≡ 0
+    silent stays stop stops hushed state before during after ok every =
+        let here = replay step state before in
+        let now = stops here (replay_valid stays state before ok) in
+        let same : part before (stop ∷ during) (effects step state (before ++ ((stop ∷ during) ++ after)))
+                ≡ effects step here (stop ∷ during) =
+            ap (take (length (stop ∷ during))) (later step state before ((stop ∷ during) ++ after))
+            ∙ earlier step here (stop ∷ during) after in
+        ap (total spends) same
+        ∙ omega (now.1, still stays hushed (step here stop).0 during
+              (stays here stop (replay_valid stays state before ok)) now.0 every)

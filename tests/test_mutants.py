@@ -15,11 +15,44 @@ CODE, SPEC = "src/main.rt", "specs/Lib.antt"
 # Each edit is a file, the text to replace, which has to be there once, and the new text.
 MUTANTS = {
     "order/control: nothing is changed": [],
+    "order/code: a wrong amount is accepted": [
+        (
+            CODE,
+            " || amount != due",
+            "",
+        ),
+    ],
+    "order/code: the price is read wrong": [
+        (
+            CODE,
+            "vow::run(Order { due, payment",
+            "vow::run(Order { due: 1, payment",
+        ),
+    ],
+    "order/code: the program does nothing": [
+        (
+            CODE,
+            "    vow::run(Order { due, payment: 0, paid: false, cancelled: false, refunded: 0, refunds: 0 }, history)",
+            "    Vec::new()",
+        ),
+    ],
+    "order/both: a wrong amount is accepted": [
+        (
+            CODE,
+            " || amount != due",
+            "",
+        ),
+        (
+            SPEC,
+            "(order.cancelled || not (eqb amount order.due))",
+            "order.cancelled",
+        ),
+    ],
     "order/both: a second payment buys again": [
         (
             CODE,
-            "if self.paid || self.cancelled || amount",
-            "if self.cancelled || amount",
+            "if paid || cancelled || amount",
+            "if cancelled || amount",
         ),
         (
             SPEC,
@@ -30,8 +63,8 @@ MUTANTS = {
     "order/both: a refund forgets the ones before": [
         (
             CODE,
-            "amount > self.due - self.refunded",
-            "amount > self.due",
+            "amount > due - refunded",
+            "amount > due",
         ),
         (
             SPEC,
@@ -39,11 +72,16 @@ MUTANTS = {
             "ltb order.due amount",
         ),
     ],
-    "order/code: a wrong amount is accepted": [
+    "order/both: a refund is sent again": [
         (
             CODE,
-            " || amount != self.due",
-            "",
+            "refunded, refunds: number }",
+            "refunded, refunds }",
+        ),
+        (
+            SPEC,
+            "; refunds = number }",
+            " }",
         ),
     ],
     "subscription/both: a period can be charged again": [
@@ -61,49 +99,13 @@ MUTANTS = {
     "subscription/both: a cancelled one is charged": [
         (
             CODE,
-            "!self.active || (period",
-            "(period",
+            "if !active {",
+            "if false {",
         ),
         (
             SPEC,
-            "cond (not it.active || ltb period it.next)",
-            "cond (ltb period it.next)",
-        ),
-    ],
-    "refund/both: the bank is asked again after a crash": [
-        (
-            CODE,
-            "Stage::AtBank => (Refund { price, stage: Stage::AtBank }, Effect::CheckByHand)",
-            "Stage::AtBank => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price))",
-        ),
-        (
-            SPEC,
-            "(to it types.Stage.AtBank, types.Effect.CheckByHand)",
-            "(to it types.Stage.AtBank, types.Effect.SendBack it.price)",
-        ),
-    ],
-    "refund/both: money goes before the provider agrees": [
-        (
-            CODE,
-            "Stage::Asked => (Refund { price, stage: Stage::Asked }, Effect::AskProvider)",
-            "Stage::Asked => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price))",
-        ),
-        (
-            SPEC,
-            "moves it types.Stage.Asked types.Command.Next = (to it types.Stage.Asked, types.Effect.AskProvider)",
-            "moves it types.Stage.Asked types.Command.Next = (to it types.Stage.AtBank, types.Effect.SendBack it.price)",
-        ),
-    ],
-    "refund/both: a failed bank call may be repeated": [
-        (
-            CODE,
-            "Stage::AtBank => (Refund { price, stage: Stage::Closed }, Effect::CheckByHand)",
-            "Stage::AtBank => (Refund { price, stage: Stage::Accepted }, Effect::CheckByHand)",
-        ),
-        (
-            SPEC,
-            "moves it types.Stage.AtBank types.Command.BankFailed = (to it types.Stage.Closed",
-            "moves it types.Stage.AtBank types.Command.BankFailed = (to it types.Stage.Accepted",
+            "cond (not it.active) (it, types.Effect.Inactive)",
+            "cond false (it, types.Effect.Inactive)",
         ),
     ],
     "refund/code: an outside ticket skips the provider": [
@@ -111,6 +113,42 @@ MUTANTS = {
             CODE,
             "if external { Stage::New }",
             "if external { Stage::Accepted }",
+        ),
+    ],
+    "refund/both: the bank is asked again after a crash": [
+        (
+            CODE,
+            "                Command::Next => (self, Effect::CheckByHand),",
+            "                Command::Next => (self, Effect::SendBack(price)),",
+        ),
+        (
+            SPEC,
+            "moves it types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, types.Effect.CheckByHand)",
+            "moves it types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, types.Effect.SendBack it.price)",
+        ),
+    ],
+    "refund/both: a declined refund is tried again": [
+        (
+            CODE,
+            "Command::BankFailed => (self, Effect::CheckByHand)",
+            "Command::BankFailed => (Refund { price, stage: Stage::Accepted }, Effect::CheckByHand)",
+        ),
+        (
+            SPEC,
+            "types.Command.BankFailed = (types.Stage.AtBank,",
+            "types.Command.BankFailed = (types.Stage.Accepted,",
+        ),
+    ],
+    "refund/both: money goes before the provider agrees": [
+        (
+            CODE,
+            "Command::Next => (self, Effect::AskProvider)",
+            "Command::Next => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price))",
+        ),
+        (
+            SPEC,
+            "moves it types.Stage.Asked types.Command.Next = (types.Stage.Asked, types.Effect.AskProvider)",
+            "moves it types.Stage.Asked types.Command.Next = (types.Stage.AtBank, types.Effect.SendBack it.price)",
         ),
     ],
     "coupon/both: a use costs nothing": [
@@ -135,8 +173,8 @@ MUTANTS = {
     "vow/a step may overdraw its budget": [
         (
             "lemmas/Promises.antt",
-            "≤ left state + earns (step state command).1",
-            "≤ left state + earns (step state command).1 + 1",
+            "≤ left state + earns command\n\n",
+            "≤ left state + earns command + 1\n\n",
         ),
     ],
 }
@@ -169,6 +207,8 @@ def build(name, edits, folder):
 
 def main():
     prefix, wrong = sys.argv[1] if len(sys.argv) > 1 else "", 0
+    if not any(title.startswith(prefix) for title in MUTANTS):
+        sys.exit(f"no bug's name starts with {prefix!r}")
     for title, edits in MUTANTS.items():
         if not title.startswith(prefix):
             continue

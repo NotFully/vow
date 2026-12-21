@@ -1,31 +1,37 @@
--- What a subscription has to do. This is the file for a person to read.
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+-- What a subscription has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, false, ltb, not, true, ℕ, ⊤, ◌+◌
 from Rattle.subscription.types use Command, Effect, Subscription
 use Rattle.subscription.types as types
-pub from Rattle.vow.specs.Lemmas.Promises use Every, total
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
 
 abbrev pub Valid : Subscription → Type 0
-Valid _ = 0 ≤ 0
+Valid _ = ⊤
+
+abbrev pub start : Subscription
+start = record { next = 0; active = true }
 
 abbrev pub step : Subscription → Command → Subscription × Effect
 step it (types.Command.Due period) =
-    cond (not it.active || ltb period it.next) (it, types.Effect.Nothing)
-      (record { next = period + 1; active = true }, types.Effect.Charge period)
-step it types.Command.Cancel = (record { next = it.next; active = false }, types.Effect.Nothing)
-step it types.Command.Resume = (record { next = it.next; active = true }, types.Effect.Nothing)
+    cond (not it.active) (it, types.Effect.Inactive)
+      (cond (ltb period it.next) (it, types.Effect.Past)
+        (record it { next = period + 1 }, types.Effect.Charge period))
+step it types.Command.Cancel = (record it { active = false }, types.Effect.Cancelled)
+step it types.Command.Resume = (record it { active = true }, types.Effect.Resumed)
 
--- How often an effect charges this period.
+-- What the promises count: the charges for one period, and all charges.
 abbrev pub charges : ℕ → Effect → ℕ
-charges period = elim [ types.Effect.Charge other ↦ cond (eqb other period) 1 0 | types.Effect.Nothing ↦ 0 ]
+charges period (types.Effect.Charge other) = cond (eqb other period) 1 0
+charges _ _ = 0
 
 abbrev pub charged : Effect → ℕ
-charged = elim [ types.Effect.Charge _ ↦ 1 | types.Effect.Nothing ↦ 0 ]
+charged (types.Effect.Charge _) = 1
+charged _ = 0
 
 -- Nobody resumes the subscription in this part of the history.
 abbrev pub IsntResume : Command → Type 0
-IsntResume = elim [ types.Command.Resume ↦ 1 ≤ 0 | types.Command.Cancel ↦ 0 ≤ 0 | types.Command.Due _ ↦ 0 ≤ 0 ]
+IsntResume types.Command.Resume = ⊥
+IsntResume _ = ⊤
 
 abbrev pub NoResume : List Command → Type 0
 NoResume = Every IsntResume

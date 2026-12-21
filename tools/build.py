@@ -23,6 +23,8 @@ STANDARD = "core,os,access,heap,global,alloc,std"
 
 def step(words, name):
     """Runs one step of the compiler, and stops the build if it fails."""
+    # The checker trusts the cache beside a step's output, so each step starts without one, as under Bazel.
+    shutil.rmtree(words[words.index("--output") + 1] + ".cache", ignore_errors=True)
     began = time.monotonic()
     done = subprocess.run(
         [TOOLCHAIN / "bin/rattle", *words],
@@ -31,7 +33,8 @@ def step(words, name):
         stderr=subprocess.STDOUT,
         text=True,
     )
-    result = "FAILED" if done.returncode else "ok"
+    # A step that was killed, for lack of memory perhaps, says nothing of the proof.
+    result = "ok" if done.returncode == 0 else "FAILED" if done.returncode > 0 else "KILLED"
     print(f"[{result}] {name} {words[0]} {time.monotonic() - began:.1f}s", flush=True)
     if done.returncode:
         print(done.stdout)
@@ -121,9 +124,6 @@ def prove_library(crate, out, fresh):
 
 def prove_program(crate, library, out, binaries):
     name, stem, root = crate.name, str(out / crate.name), str(crate / "src/main.rt")
-    installed = binaries / name
-    installed.unlink(missing_ok=True)  # so that an old program isn't taken for this one if a step fails
-
     step(with_library(recorded("bodies", name, stem, root), library), name)
     proofs = antt("--antt", crate, "proofs") + antt("--spec", crate, "specs") + antt("--spec", crate, "lemmas", "Lemmas/")
     step(with_library(recorded("theorem", name, stem, root, proofs), library), name)
@@ -134,6 +134,7 @@ def prove_program(crate, library, out, binaries):
     verdict[own:own] = ["--bodies", f"{library}.rtb"]
     verdict.insert(verdict.index(f"{stem}.theorem"), f"{library}.theorem")
     step(verdict, name)
+    installed = binaries / name
     shutil.copy(f"{stem}.verdict", installed)
     installed.chmod(0o755)
     print(f"proved: {installed}")
@@ -156,6 +157,8 @@ def main():
         sys.exit(f"there is no compiler in {TOOLCHAIN}: run tools/setup.sh first")
     for folder in (given.out, given.bin):
         folder.mkdir(parents=True, exist_ok=True)
+    if given.program:  # so that an old program isn't taken for this one if a step fails
+        (given.bin / given.program.resolve().name).unlink(missing_ok=True)
     library = prove_library(given.library.resolve(), given.out.resolve(), given.fresh)
     if given.program:
         prove_program(given.program.resolve(), library, given.out.resolve(), given.bin.resolve())

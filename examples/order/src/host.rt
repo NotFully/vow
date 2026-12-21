@@ -9,8 +9,9 @@ fn command(line: &str) -> Option<Command> {
     if line == "cancel" {
         return Some(Command::Cancel);
     }
-    if let Some(amount) = line.strip_prefix("refund ") {
-        return amount.parse::<u64>().ok().map(Command::Refund);
+    if let Some(rest) = line.strip_prefix("refund ") {
+        let (number, amount) = rest.split_once(' ')?;
+        return Some(Command::Refund(number.parse::<u64>().ok()?, amount.parse::<u64>().ok()?));
     }
     let (payment, amount) = line.strip_prefix("pay ")?.split_once(' ')?;
     Some(Command::Pay(payment.parse::<u64>().ok()?, amount.parse::<u64>().ok()?))
@@ -28,10 +29,12 @@ pub fn serve() -> io::Result<u8> {
             let Some(price) = due else { return Ok(2) };
             for effect in settle(price, &history) {
                 match effect {
-                    Effect::Nothing => out.push_str("nothing\n"),
-                    Effect::Issue(amount) => out.push_str(&format!("issue {}\n", amount)),
-                    Effect::SendBack(amount) => out.push_str(&format!("send_back {}\n", amount)),
+                    Effect::Issue => out.push_str("issue\n"),
+                    Effect::SendBack(number, amount) => out.push_str(&format!("send_back {} {}\n", number, amount)),
                     Effect::Review(payment) => out.push_str(&format!("review {}\n", payment)),
+                    Effect::Cancelled => out.push_str("cancelled\n"),
+                    Effect::Repeat => out.push_str("repeat\n"),
+                    Effect::Refused => out.push_str("refused\n"),
                 }
             }
             out.push_str("\n");

@@ -11,22 +11,35 @@ pub enum Command {
     /// The bank's id of a payment, and its amount in the smallest unit of money.
     Pay(u64, u64),
     Cancel,
-    Refund(u64),
+    /// The host numbers an order's refunds 1, 2, 3 and so on, so that a repeat is no new refund.
+    Refund(u64, u64),
 }
 
 #[derive(Clone, Copy)]
 pub enum Effect {
-    /// A repeat, or a command that is refused.
-    Nothing,
-    /// Buy the tickets: this much was paid.
-    Issue(u64),
-    SendBack(u64),
-    /// This payment isn't the order's, so a person has to look at it.
+    /// Buy the tickets.
+    Issue,
+    /// The number of a refund, and how much to return through the bank.
+    SendBack(u64, u64),
+    /// This payment isn't the order's: the order is paid or cancelled, or the amount is wrong.
     Review(u64),
+    Cancelled,
+    /// This was done before.
+    Repeat,
+    /// This can't be done, and nothing has changed.
+    Refused,
 }
 
 #[derive(Clone, Copy)]
-pub struct Order { due: u64, payment: u64, paid: bool, cancelled: bool, refunded: u64 }
+pub struct Order {
+    due: u64,
+    payment: u64,
+    paid: bool,
+    cancelled: bool,
+    refunded: u64,
+    /// The number of the last refund.
+    refunds: u64,
+}
 
 impl Process for Order {
     type Command = Command;
@@ -36,28 +49,38 @@ impl Process for Order {
 
     #[total]
     fn apply(self, command: Command) -> (Order, Effect) {
+        let Order { due, payment, paid, cancelled, refunded, refunds } = self;
         match command {
-            Command::Pay(payment, amount) => {
-                if self.paid && payment == self.payment {
-                    return (self, Effect::Nothing);
+            Command::Pay(id, amount) => {
+                if paid && id == payment {
+                    return (self, Effect::Repeat);
                 }
-                if self.paid || self.cancelled || amount != self.due {
-                    return (self, Effect::Review(payment));
+                if paid || cancelled || amount != due {
+                    return (self, Effect::Review(id));
                 }
-                (Order { due: self.due, payment, paid: true, cancelled: false, refunded: 0 }, Effect::Issue(amount))
+                (Order { due, payment: id, paid: true, cancelled, refunded, refunds }, Effect::Issue)
             }
             Command::Cancel => {
-                if self.paid {
-                    return (self, Effect::Nothing);
+                if paid {
+                    return (self, Effect::Refused);
                 }
-                (Order { due: self.due, payment: 0, paid: false, cancelled: true, refunded: 0 }, Effect::Nothing)
+                if cancelled {
+                    return (self, Effect::Repeat);
+                }
+                (Order { due, payment, paid, cancelled: true, refunded, refunds }, Effect::Cancelled)
             }
-            Command::Refund(amount) => {
-                if !self.paid || amount == 0 || amount > self.due - self.refunded {
-                    return (self, Effect::Nothing);
+            Command::Refund(number, amount) => {
+                if !paid {
+                    return (self, Effect::Refused);
                 }
-                let refunded = self.refunded + amount;
-                (Order { due: self.due, payment: self.payment, paid: true, cancelled: false, refunded }, Effect::SendBack(amount))
+                if number <= refunds {
+                    return (self, Effect::Repeat);
+                }
+                if number - refunds != 1 || amount == 0 || amount > due - refunded {
+                    return (self, Effect::Refused);
+                }
+                let refunded = refunded + amount;
+                (Order { due, payment, paid, cancelled, refunded, refunds: number }, Effect::SendBack(number, amount))
             }
         }
     }
@@ -65,10 +88,17 @@ impl Process for Order {
 
 #[total]
 pub fn settle(due: u64, history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step (specs.start due) history.now }
     ensures once { specs.total specs.bought result ≤ 1 }
-    ensures money { specs.total specs.sent result ≤ specs.total specs.received result }
+    ensures each_refund_once { (number : ℕ) → specs.total (specs.sends number) result ≤ 1 }
+    ensures capped { specs.total specs.sent result ≤ due }
+    ensures money { specs.total specs.sent result ≤ specs.total specs.received history.now }
+    ensures paid_first {
+        (before after : List types.Command) → history.now ≡ before ++ after → specs.Unpaid due before
+        → specs.total specs.moves_money (take (length before) result) ≡ 0
+    }
 {
-    vow::run(Order { due, payment: 0, paid: false, cancelled: false, refunded: 0 }, history)
+    vow::run(Order { due, payment: 0, paid: false, cancelled: false, refunded: 0, refunds: 0 }, history)
 }
 
 #[unconfined]

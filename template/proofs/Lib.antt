@@ -1,9 +1,7 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+from RattleGenerated.Prelude use cond, ℕ
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.NAME.crate.needs use decide-returns-clause-once-goal
 from Rattle.NAME.specs use Valid, notices, step
@@ -12,8 +10,9 @@ from Rattle.vow.specs.Lemmas.Promises use Affords, Stays, at_most
 
 pub ruleset default_tactic = auto
 
+-- This says that `Valid` stays true. It is empty as long as `Valid` is.
 stays : Stays step Valid
-stays _ _ _ = omega
+stays _ _ _ = tt
 
 -- The budget: how many notices this state may still send.
 abbrev left : State → ℕ
@@ -25,4 +24,4 @@ once state command ok = grind_qf
 
 pub decide-returns-clause-once {𝓁} : decide-returns-clause-once-goal {𝓁}
 decide-returns-clause-once known =
-    rw known.run.ensures.value (at_most step Valid left notices stays once _ known.args.history.now omega 1 grind_qf)
+    rw known.run.ensures.value (at_most step Valid left notices stays once _ known.args.history.now tt 1 grind_qf)

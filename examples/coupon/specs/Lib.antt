@@ -1,20 +1,23 @@
--- What a coupon has to do. This is the file for a person to read.
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+-- What a coupon has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, false, true, ℕ, ⊤, ◌-◌
 from Rattle.coupon.types use Command, Effect, State
 use Rattle.coupon.types as types
+pub from Rattle.vow.specs use effects
 pub from Rattle.vow.specs.Lemmas.Promises use total
 
 -- What is always true of the state. This says nothing.
 abbrev pub Valid : State → Type 0
-Valid _ = 0 ≤ 0
+Valid _ = ⊤
+
+abbrev pub start : ℕ → State
+start limit = record { left = limit }
 
 -- The same step as `apply`, which the build compares with the code.
 abbrev pub step : State → Command → State × Effect
 step state types.Command.Use =
-    cond (eqb state.left 0) (state, types.Effect.Nothing) (record { left = state.left - 1 }, types.Effect.Discount)
+    cond (eqb state.left 0) (state, types.Effect.UsedUp) (record { left = state.left - 1 }, types.Effect.Discount)
 
 -- What the promise counts.
 abbrev pub discounts : Effect → ℕ
-discounts = elim [ types.Effect.Discount ↦ 1 | types.Effect.Nothing ↦ 0 ]
+discounts types.Effect.Discount = 1
+discounts types.Effect.UsedUp = 0

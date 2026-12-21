@@ -1,46 +1,54 @@
--- What the refund of a ticket has to do. This is the file for a person to read.
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+-- What the refund of a ticket has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use Bool, List, cond, ℕ, ⊤
 from Rattle.refund.types use Command, Effect, Refund, Stage
 use Rattle.refund.types as types
+pub from Rattle.vow.specs use effects
 pub from Rattle.vow.specs.Lemmas.Promises use Every, total
 
 abbrev pub Valid : Refund → Type 0
-Valid _ = 0 ≤ 0
+Valid _ = ⊤
 
-abbrev to : Refund → Stage → Refund
-to it stage = record { price = it.price; stage = stage }
+abbrev pub start : ℕ → Bool → Refund
+start price external = record { price = price; stage = cond external types.Stage.New types.Stage.Accepted }
 
--- What happens in a stage, for each command.
-abbrev pub moves : Refund → Stage → Command → Refund × Effect
-moves it types.Stage.New types.Command.Next = (to it types.Stage.Asked, types.Effect.AskProvider)
-moves it types.Stage.Asked types.Command.Next = (to it types.Stage.Asked, types.Effect.AskProvider)
-moves it types.Stage.Accepted types.Command.Next = (to it types.Stage.AtBank, types.Effect.SendBack it.price)
-moves it types.Stage.AtBank types.Command.Next = (to it types.Stage.AtBank, types.Effect.CheckByHand)
-moves it types.Stage.Asked types.Command.ProviderAccepted = (to it types.Stage.Accepted, types.Effect.Nothing)
-moves it types.Stage.Asked types.Command.ProviderRefused = (to it types.Stage.New, types.Effect.Nothing)
-moves it types.Stage.AtBank types.Command.BankDone = (to it types.Stage.Closed, types.Effect.Nothing)
-moves it types.Stage.AtBank types.Command.BankFailed = (to it types.Stage.Closed, types.Effect.CheckByHand)
-moves it stage _ = (to it stage, types.Effect.Nothing)
+abbrev pub moves : Refund → Stage → Command → Stage × Effect
+moves it types.Stage.New types.Command.Next = (types.Stage.Asked, types.Effect.AskProvider)
+moves it types.Stage.Asked types.Command.Next = (types.Stage.Asked, types.Effect.AskProvider)
+moves it types.Stage.Asked types.Command.ProviderAccepted = (types.Stage.Accepted, types.Effect.GoOn)
+moves it types.Stage.Asked types.Command.ProviderRefused = (types.Stage.New, types.Effect.Refused)
+moves it types.Stage.Accepted types.Command.Next = (types.Stage.AtBank, types.Effect.SendBack it.price)
+moves it types.Stage.Accepted types.Command.BankDone = (types.Stage.AtBank, types.Effect.CheckByHand)
+moves it types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, types.Effect.CheckByHand)
+moves it types.Stage.AtBank types.Command.BankFailed = (types.Stage.AtBank, types.Effect.CheckByHand)
+moves it types.Stage.AtBank types.Command.BankDone = (types.Stage.Done, types.Effect.Done)
+moves it types.Stage.AtBank types.Command.NotSent = (types.Stage.Accepted, types.Effect.GoOn)
+moves it types.Stage.Done _ = (types.Stage.Done, types.Effect.Done)
+moves it stage _ = (stage, types.Effect.GoOn)
 
 abbrev pub step : Refund → Command → Refund × Effect
-step it command = moves it it.stage command
+step it command = let next = moves it it.stage command in (record it { stage = next.0 }, next.1)
 
+-- What the promises count, in the answers and in the commands.
 abbrev pub asks_bank : Effect → ℕ
-asks_bank = elim [ types.Effect.SendBack _ ↦ 1 | types.Effect.Nothing ↦ 0 | types.Effect.AskProvider ↦ 0 | types.Effect.CheckByHand ↦ 0 ]
+asks_bank (types.Effect.SendBack _) = 1
+asks_bank _ = 0
 
 abbrev pub sent : Effect → ℕ
-sent = elim [ types.Effect.SendBack amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.AskProvider ↦ 0 | types.Effect.CheckByHand ↦ 0 ]
+sent (types.Effect.SendBack amount) = amount
+sent _ = 0
+
+abbrev pub allows_retry : Command → ℕ
+allows_retry types.Command.NotSent = 1
+allows_retry _ = 0
+
+-- What a person found not to have left.
+abbrev pub not_sent : ℕ → Command → ℕ
+not_sent price types.Command.NotSent = price
+not_sent _ _ = 0
 
 abbrev pub IsntAccepted : Command → Type 0
-IsntAccepted = elim [
-  | types.Command.ProviderAccepted ↦ 1 ≤ 0
-  | types.Command.Next ↦ 0 ≤ 0
-  | types.Command.ProviderRefused ↦ 0 ≤ 0
-  | types.Command.BankDone ↦ 0 ≤ 0
-  | types.Command.BankFailed ↦ 0 ≤ 0
-  ]
+IsntAccepted types.Command.ProviderAccepted = ⊥
+IsntAccepted _ = ⊤
 
 abbrev pub NeverAccepted : List Command → Type 0
 NeverAccepted = Every IsntAccepted

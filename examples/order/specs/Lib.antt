@@ -1,37 +1,59 @@
--- What an order has to do. This is the file for a person to read.
-from RattleGenerated.Prelude use
-    Bool, List, [], cond, eqb, false, leb, length, ltb, not, refl, true, ℕ, ⊤, ◌&&◌, ◌++◌, ◌+◌, ◌-◌, ◌<◌,
-    ◌||◌, ◌∷◌, ◌≡◌, ◌≤◌
+-- What an order has to do. This is the file for a person to read, after the `ensures` in src/main.rt.
+from RattleGenerated.Prelude use List, cond, eqb, false, leb, ltb, not, true, ℕ, ⊤, ◌&&◌, ◌+◌, ◌-◌, ◌||◌, ◌≡◌, ◌≢◌, ◌≤◌
 from Rattle.order.types use Command, Effect, Order
 use Rattle.order.types as types
-pub from Rattle.vow.specs.Lemmas.Promises use total
+pub from Rattle.vow.specs use effects
+pub from Rattle.vow.specs.Lemmas.Promises use Every, total
 
 abbrev pub Valid : Order → Type 0
 Valid order = order.refunded ≤ order.due
 
+abbrev pub start : ℕ → Order
+start due = record { due = due; payment = 0; paid = false; cancelled = false; refunded = 0; refunds = 0 }
+
 abbrev pub step : Order → Command → Order × Effect
 step order (types.Command.Pay id amount) =
-    cond (order.paid && eqb id order.payment) (order, types.Effect.Nothing)
+    cond (order.paid && eqb id order.payment) (order, types.Effect.Repeat)
       (cond (order.paid || (order.cancelled || not (eqb amount order.due))) (order, types.Effect.Review id)
-        (record { due = order.due; payment = id; paid = true; cancelled = false; refunded = 0 },
-          types.Effect.Issue amount))
+        (record order { payment = id; paid = true }, types.Effect.Issue))
 step order types.Command.Cancel =
-    cond order.paid (order, types.Effect.Nothing)
-      (record { due = order.due; payment = 0; paid = false; cancelled = true; refunded = 0 },
-        types.Effect.Nothing)
-step order (types.Command.Refund amount) =
-    cond (not order.paid || (eqb amount 0 || ltb (order.due - order.refunded) amount)) (order, types.Effect.Nothing)
-      (record {
-          due = order.due; payment = order.payment; paid = true; cancelled = false;
-          refunded = order.refunded + amount
-        }, types.Effect.SendBack amount)
+    cond order.paid (order, types.Effect.Refused)
+      (cond order.cancelled (order, types.Effect.Repeat)
+        (record order { cancelled = true }, types.Effect.Cancelled))
+step order (types.Command.Refund number amount) =
+    cond (not order.paid) (order, types.Effect.Refused)
+      (cond (leb number order.refunds) (order, types.Effect.Repeat)
+        (cond (not (eqb number (order.refunds + 1)) || (eqb amount 0 || ltb (order.due - order.refunded) amount))
+          (order, types.Effect.Refused)
+          (record order { refunded = order.refunded + amount; refunds = number }, types.Effect.SendBack number amount)))
 
--- What the promises count.
+-- What the promises count, in the answers and in the commands.
 abbrev pub bought : Effect → ℕ
-bought = elim [ types.Effect.Issue _ ↦ 1 | types.Effect.Nothing ↦ 0 | types.Effect.SendBack _ ↦ 0 | types.Effect.Review _ ↦ 0 ]
-
-abbrev pub received : Effect → ℕ
-received = elim [ types.Effect.Issue amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.SendBack _ ↦ 0 | types.Effect.Review _ ↦ 0 ]
+bought types.Effect.Issue = 1
+bought _ = 0
 
 abbrev pub sent : Effect → ℕ
-sent = elim [ types.Effect.SendBack amount ↦ amount | types.Effect.Nothing ↦ 0 | types.Effect.Issue _ ↦ 0 | types.Effect.Review _ ↦ 0 ]
+sent (types.Effect.SendBack _ amount) = amount
+sent _ = 0
+
+-- Whether this returns the money of the refund with this number.
+abbrev pub sends : ℕ → Effect → ℕ
+sends number (types.Effect.SendBack other _) = cond (eqb other number) 1 0
+sends _ _ = 0
+
+abbrev pub moves_money : Effect → ℕ
+moves_money types.Effect.Issue = 1
+moves_money (types.Effect.SendBack _ _) = 1
+moves_money _ = 0
+
+abbrev pub received : Command → ℕ
+received (types.Command.Pay _ amount) = amount
+received _ = 0
+
+-- No payment of the right amount has come yet.
+abbrev pub IsntPayment : ℕ → Command → Type 0
+IsntPayment due (types.Command.Pay _ amount) = amount ≢ due
+IsntPayment _ _ = ⊤
+
+abbrev pub Unpaid : ℕ → List Command → Type 0
+Unpaid due = Every (IsntPayment due)

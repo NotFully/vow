@@ -15,7 +15,15 @@ pub enum Command {
 }
 
 #[derive(Clone, Copy)]
-pub enum Effect { Nothing, Charge(u32) }
+pub enum Effect {
+    Charge(u32),
+    /// This period was charged, or given up because a later one came first.
+    Past,
+    /// The subscription is cancelled, so nothing is charged.
+    Inactive,
+    Cancelled,
+    Resumed,
+}
 
 /// `next` is the first period that may still be charged. Charging one gives up those before it.
 #[derive(Clone, Copy)]
@@ -29,25 +37,31 @@ impl Process for Subscription {
 
     #[total]
     fn apply(self, command: Command) -> (Subscription, Effect) {
+        let Subscription { next, active } = self;
         match command {
             Command::Due(period) => {
-                if !self.active || (period as u64) < self.next {
-                    return (self, Effect::Nothing);
+                if !active {
+                    return (self, Effect::Inactive);
                 }
-                (Subscription { next: period as u64 + 1, active: true }, Effect::Charge(period))
+                if (period as u64) < next {
+                    return (self, Effect::Past);
+                }
+                (Subscription { next: period as u64 + 1, active }, Effect::Charge(period))
             }
-            Command::Cancel => (Subscription { next: self.next, active: false }, Effect::Nothing),
-            Command::Resume => (Subscription { next: self.next, active: true }, Effect::Nothing),
+            Command::Cancel => (Subscription { next, active: false }, Effect::Cancelled),
+            Command::Resume => (Subscription { next, active: true }, Effect::Resumed),
         }
     }
 }
 
 #[total]
 pub fn bill(history: &[Command]) -> Vec<Effect>
+    ensures is { result ≡ specs.effects specs.step specs.start history.now }
     ensures once { (period : ℕ) → specs.total (specs.charges period) result ≤ 1 }
     ensures stopped {
-        (before after : List types.Command) → history.now ≡ before ++ (types.Command.Cancel ∷ after)
-        → specs.NoResume after → specs.total specs.charged (drop (length before) result) ≡ 0
+        (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Cancel ∷ during) ++ after) → specs.NoResume during
+        → specs.total specs.charged (specs.part before (types.Command.Cancel ∷ during) result) ≡ 0
     }
 {
     vow::run(Subscription { next: 0, active: true }, history)
