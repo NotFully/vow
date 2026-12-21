@@ -12,7 +12,7 @@
 
 - Die Tickets werden **höchstens einmal** gekauft, egal wie oft die Bank ihre Meldung wiederholt.
 - Es fließt **nicht mehr Geld** zurück, als bezahlt wurde.
-- Nach einer Kündigung wird **nichts abgebucht**, bis jemand das Abo fortsetzt.
+- Nach einer Kündigung wird **keine Abbuchung mehr beschlossen**, bis jemand das Abo fortsetzt.
 
 Du beweist, dass ein einzelner Schritt das Versprechen hält. Die Bibliothek beweist, dass jeder Verlauf von Befehlen es hält, mit Wiederholungen, Verspätungen und Neustarts, in beliebiger Reihenfolge.
 
@@ -188,6 +188,7 @@ Den Fall hat er selbst gefunden: Eine Einlösung ist übrig, ein Rabatt wird geg
 | Höchstens *N*-mal | `at_most` | Jede Aktion passt in den Rest von *N* |
 | Nicht mehr hinaus als herein | `covered` | Aktionen verbrauchen nur, was Befehle eingebracht haben |
 | Höchstens *N*, plus was Befehle erlauben | `kept` | Dasselbe, aber am Anfang ist schon etwas da |
+| Dasselbe in jedem Teil des Verlaufs | `within` | Dasselbe, und eine Grenze für den möglichen Rest |
 | Stille nach einem Befehl | `silent` | Der Befehl beginnt die Stille, und kein erlaubter Befehl bricht sie |
 | Stille bis zu einem Befehl | `until` | Dasselbe, von Anfang an |
 | Spätere Befehle ändern frühere Antworten nie | `earlier` | Nichts: Das gilt für jeden Prozess |
@@ -200,9 +201,9 @@ Sie stehen mit englischen Kommentaren in [`Promises.antt`](../vow/lemmas/Promise
 | Beispiel | Was bewiesen ist |
 |---|---|
 | [`coupon`](../examples/coupon) | Ein Code gibt nicht öfter Rabatt, als sein Limit erlaubt. |
-| [`order`](../examples/order) | Tickets werden höchstens einmal gekauft, und jede Erstattung wird höchstens einmal gesendet. Erstattungen übersteigen weder den Preis noch das, was die Bank als bezahlt gemeldet hat, und vor einer Zahlung in richtiger Höhe wird nichts gekauft oder erstattet. |
+| [`order`](../examples/order) | Tickets werden höchstens einmal gekauft, und jede Erstattung wird höchstens einmal gesendet. Erstattungen übersteigen weder den Preis noch das, was die Bank als bezahlt gemeldet hat, und vor einer Zahlung in richtiger Höhe wird nichts gekauft oder erstattet. Eine Stornierung davor ist endgültig. |
 | [`subscription`](../examples/subscription) | Jeder Zeitraum wird höchstens einmal abgebucht, und keiner zwischen einer Kündigung und der nächsten Fortsetzung. |
-| [`refund`](../examples/refund) | Die Bank wird höchstens einmal beauftragt, und einmal mehr für jede Bestätigung eines Menschen, dass das Geld nie abging. Nie geschieht das, bevor der Ticketanbieter zustimmt. |
+| [`refund`](../examples/refund) | Die Bank wird pro Versuch höchstens einmal beauftragt, und ein neuer Versuch braucht die Bestätigung eines Menschen, dass der letzte kein Geld gesendet hat. Nie wird sie beauftragt, bevor der Ticketanbieter zustimmt. |
 
 Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` und dann `specs/Lib.antt`: was die Versprechen zählen, und den Schritt. Dass der Code dasselbe tut, prüft die Maschine.
 
@@ -214,8 +215,8 @@ Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` un
 from vow_client import Core
 
 refund = Core("refund")
-refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 5000)
-refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand",)
+refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
+refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand", 1)
 ```
 
 Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt und weiß nicht, ob der Auftrag bei der Bank ankam. Der Kern beauftragt die Bank nicht noch einmal, sondern lässt einen Menschen nachsehen.
@@ -224,8 +225,8 @@ Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt
 
 1. **Speichere den Befehl und hole seine Entscheidung in einer Transaktion, unter einer Sperre.** Sonst lesen zwei Worker denselben Verlauf, und beide senden das Geld.
 2. **Führe nur die Aktion deines eigenen Befehls aus.** Die anderen gehören denen, die sie gespeichert haben.
-3. **Gib jedem eingehenden Befehl einen Schlüssel**, etwa die ID eines Webhooks, und speichere ihn nur einmal.
-4. **Plane den Absturz zwischen Entscheiden und Ausführen ein.** Nimmt die Gegenseite einen Idempotenzschlüssel an, führe die Aktion mit demselben Schlüssel noch einmal aus. Wenn nicht, wiederhole sie nie und lass einen Menschen nachsehen.
+3. **Benenne die Quelle jedes eingehenden Befehls**, etwa die ID eines Webhooks, und speichere ihn nur einmal. Dass er schon einmal kam, heißt nicht, dass seine Aktion ausgeführt wurde.
+4. **Plane einen Absturz oder eine Zeitüberschreitung zwischen Entscheiden und Ausführen ein.** Nimmt die Gegenseite einen Idempotenzschlüssel an, führe die Aktion mit demselben Schlüssel noch einmal aus, vor allem Neueren und bevor der Schlüssel abläuft. Wenn nicht, wiederhole sie nie und lass einen Menschen nachsehen.
 
 [`vow_journal.py`](../python/vow_journal.py) erledigt die ersten drei mit SQLite. Das ist ein vollständiger Host für Erstattungen aus [`example_host.py`](../python/example_host.py), das beide Antworten auf die vierte Regel zeigt:
 
@@ -242,14 +243,14 @@ def refund(journal, ticket, price, provider, bank):
         if effect[0] == "ask_provider":
             command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[1]) else "bank_failed"
+            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
         elif effect[0] == "go_on":
             command = "next"
         else:
-            return effect[0]  # done, refused or check_by_hand
+            return effect  # done, refused, or check_by_hand with the number of the try
 ```
 
-[`test_hosts.py`](../tests/test_hosts.py) lässt diese Hosts an jeder Stelle abstürzen und zwei Worker 300-mal gegeneinander laufen. Eine frühere Fassung dieser README hatte keine Sperre und sendete das Geld zweimal.
+[`test_hosts.py`](../tests/test_hosts.py) lässt diese Hosts an jeder Stelle abstürzen, lässt zwei Worker gegeneinander laufen und Bank und Shop scheitern. Frühere Fassungen dieser README hatten keine Sperre und sendeten das Geld zweimal. Wer bestätigt, dass kein Geld gesendet wurde, muss sicher sein: Ein langsamer Auftrag an die Bank kann noch laufen.
 
 ## Was nicht bewiesen ist
 
@@ -259,7 +260,7 @@ def refund(journal, ticket, price, provider, bank):
 - **Der Text um den Kern herum.** Für `host.rt` ist Speichersicherheit bewiesen. Dass es das Richtige liest und ausgibt, ist nur getestet.
 - **Rattle.** Du vertraust seinem Frontend, seinem Beweisprüfer und seinem x86-Modell, die [bekannte Lücken haben](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), und hier auch dem vorkompilierten Compiler und den darin mitgelieferten Beweisen der Standardbibliothek.
 
-Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an einen Menschen. Ein Zeitraum, der nach einem späteren eintrifft, wird aufgegeben. Eine verspätete Fortsetzung setzt das Abo fort, wenn kein Schlüssel sie abfängt.
+Die Beispiele sind mit Absicht klein. Eine in Teilen bezahlte Bestellung geht an einen Menschen. Ein Zeitraum, der nach einem späteren eintrifft, wird aufgegeben. Eine verspätete Fortsetzung setzt das Abo fort, wenn ihre Quelle noch nicht bekannt ist.
 
 ## Häufige Fragen
 

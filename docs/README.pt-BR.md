@@ -12,7 +12,7 @@
 
 - Os ingressos são comprados **no máximo uma vez**, por mais que o banco repita o aviso.
 - Nunca se devolve **mais dinheiro** do que foi pago.
-- Depois de um cancelamento, **nada é cobrado** até que alguém retome a assinatura.
+- Depois de um cancelamento, **nenhuma cobrança é decidida** até que alguém retome a assinatura.
 
 Você prova que um único passo cumpre a promessa. A biblioteca prova que qualquer histórico de comandos a cumpre, com repetições, atrasos e reinícios, em qualquer ordem.
 
@@ -188,6 +188,7 @@ Ele achou o caso sozinho: resta um uso, um desconto é dado e ainda resta um uso
 | No máximo *N* vezes | `at_most` | Cada efeito cabe no que resta de *N* |
 | Não sai mais do que entra | `covered` | Os efeitos só gastam o que os comandos trouxeram |
 | No máximo *N*, mais o que os comandos permitirem | `kept` | O mesmo, mas já com algo disponível no começo |
+| O mesmo em qualquer parte do histórico | `within` | O mesmo, e um limite para o que pode restar |
 | Silêncio depois de um comando | `silent` | O comando inicia o silêncio e nenhum comando permitido o quebra |
 | Silêncio até um comando | `until` | O mesmo, desde o começo |
 | Comandos posteriores nunca mudam respostas anteriores | `earlier` | Nada: vale para todo processo |
@@ -200,9 +201,9 @@ Elas estão em [`Promises.antt`](../vow/lemmas/Promises.antt), com comentários 
 | Exemplo | O que está provado |
 |---|---|
 | [`coupon`](../examples/coupon) | Um código não dá desconto mais vezes do que o seu limite permite. |
-| [`order`](../examples/order) | Os ingressos são comprados no máximo uma vez, e cada reembolso é enviado no máximo uma vez. Os reembolsos nunca passam do preço nem do que o banco informou como pago, e nada é comprado nem devolvido antes de um pagamento no valor certo. |
+| [`order`](../examples/order) | Os ingressos são comprados no máximo uma vez, e cada reembolso é enviado no máximo uma vez. Os reembolsos nunca passam do preço nem do que o banco informou como pago, e nada é comprado nem devolvido antes de um pagamento no valor certo. Um cancelamento anterior a esse pagamento é definitivo. |
 | [`subscription`](../examples/subscription) | Cada período é cobrado no máximo uma vez, e nenhum entre um cancelamento e a retomada seguinte. |
-| [`refund`](../examples/refund) | O banco é acionado no máximo uma vez, e mais uma para cada vez que uma pessoa confirma que o dinheiro não saiu. Ele nunca é acionado antes de o fornecedor do ingresso concordar. |
+| [`refund`](../examples/refund) | O banco é acionado no máximo uma vez por tentativa, e uma nova tentativa exige que uma pessoa confirme que a anterior não enviou dinheiro. Ele nunca é acionado antes de o fornecedor do ingresso concordar. |
 
 Para revisar um exemplo, leia primeiro as linhas `ensures` em `src/main.rt` e depois `specs/Lib.antt`: o que as promessas contam e como é o passo. Que o código faz o mesmo, a máquina verifica.
 
@@ -214,8 +215,8 @@ Para revisar um exemplo, leia primeiro as linhas `ensures` em `src/main.rt` e de
 from vow_client import Core
 
 refund = Core("refund")
-refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 5000)
-refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand",)
+refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
+refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand", 1)
 ```
 
 Na segunda chamada, o host, que é o seu serviço, caiu depois de `send_back` e não sabe se o banco recebeu o pedido. O núcleo não aciona o banco de novo: ele pede que uma pessoa verifique.
@@ -224,8 +225,8 @@ Na segunda chamada, o host, que é o seu serviço, caiu depois de `send_back` e 
 
 1. **Guarde o comando e obtenha a decisão sobre ele em uma única transação, com uma trava.** Senão, dois processos leem o mesmo histórico, e os dois enviam o dinheiro.
 2. **Execute só o efeito do seu próprio comando.** Os outros pertencem a quem os guardou.
-3. **Dê uma chave a cada comando que chega**, como o id de um webhook, e guarde-o uma única vez.
-4. **Planeje a queda entre decidir e executar.** Se o outro lado aceita uma chave de idempotência, execute o efeito de novo com a mesma chave. Se não aceita, nunca repita, e deixe uma pessoa verificar.
+3. **Informe a origem de cada comando que chega**, como o id de um webhook, e guarde-o uma única vez. Já ter chegado antes não quer dizer que o efeito foi executado.
+4. **Planeje a queda ou o tempo esgotado entre decidir e executar.** Se o outro lado aceita uma chave de idempotência, execute o efeito de novo com a mesma chave, antes de qualquer outro mais novo e antes que a chave expire. Se não aceita, nunca repita, e deixe uma pessoa verificar.
 
 [`vow_journal.py`](../python/vow_journal.py) cuida das três primeiras com SQLite. Este é um host completo para reembolsos, tirado de [`example_host.py`](../python/example_host.py), que mostra as duas respostas para a quarta:
 
@@ -242,14 +243,14 @@ def refund(journal, ticket, price, provider, bank):
         if effect[0] == "ask_provider":
             command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[1]) else "bank_failed"
+            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
         elif effect[0] == "go_on":
             command = "next"
         else:
-            return effect[0]  # done, refused or check_by_hand
+            return effect  # done, refused, or check_by_hand with the number of the try
 ```
 
-[`test_hosts.py`](../tests/test_hosts.py) derruba esses hosts em cada ponto e coloca dois processos para competir 300 vezes. Uma versão anterior deste README não tinha trava e enviava o dinheiro duas vezes.
+[`test_hosts.py`](../tests/test_hosts.py) derruba esses hosts em cada ponto, coloca dois processos para competir e faz o banco e a loja falharem. Versões anteriores deste README não tinham trava e enviavam o dinheiro duas vezes. Quem confirma que nenhum dinheiro foi enviado precisa ter certeza: um pedido lento ao banco ainda pode estar em andamento.
 
 ## O que não está provado
 
@@ -259,7 +260,7 @@ def refund(journal, ticket, price, provider, bank):
 - **O texto em volta do núcleo.** `host.rt` tem prova de segurança de memória. Que ele lê e imprime a coisa certa é apenas testado.
 - **Rattle.** Você confia no front end, no verificador de provas e no modelo de x86 dela, que [têm falhas conhecidas](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), e aqui também no compilador pré-compilado e nas provas da biblioteca padrão gravadas nele.
 
-Os exemplos são pequenos de propósito. Um pedido pago em partes vai para uma pessoa. Um período que chega depois de outro posterior é abandonado. Uma retomada que chega atrasada retoma a assinatura, a menos que uma chave a barre.
+Os exemplos são pequenos de propósito. Um pedido pago em partes vai para uma pessoa. Um período que chega depois de outro posterior é abandonado. Uma retomada que chega atrasada retoma a assinatura, a menos que a sua origem já seja conhecida.
 
 ## Perguntas frequentes
 

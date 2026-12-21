@@ -1,14 +1,15 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use refl, ℕ, ⊤, ◌≡◌
+from RattleGenerated.Prelude use cond, ltb, refl, ℕ, ⊤, ◌+◌, ◌≡◌, ◌≤◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.refund.crate.needs use
-    refund-returns-clause-money-goal, refund-returns-clause-once-goal, refund-returns-clause-provider_first-goal
-from Rattle.refund.specs use IsntAccepted, Valid, allows_retry, asks_bank, not_sent, sent, start, step
+    refund-returns-clause-confirmed-goal, refund-returns-clause-each_try_once-goal, refund-returns-clause-money-goal, refund-returns-clause-once-goal, refund-returns-clause-provider_first-goal
+from Rattle.refund.specs use
+    DoesntConfirm, IsntAccepted, Valid, allows_retry, asks_bank, not_sent, sends, sent, start, step
 from Rattle.refund.types use Command, Effect, Refund, Stage
 use Rattle.refund.types as types
-from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, kept, until
+from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, at_most, kept, until, within
 from std.Path use ◌∙◌
 
 pub ruleset default_tactic = auto
@@ -47,12 +48,14 @@ waiting it command ok calm allowed = (grind_qf, grind_qf)
 start_left : (price : ℕ) (external : _) (amount : ℕ) → before_bank (start price external).stage amount ≡ amount
 start_left price external amount = grind_qf
 
+at_most_one : (it : Refund) → before_bank it.stage 1 ≤ 1
+at_most_one it = grind_qf
+
 pub refund-returns-clause-once {𝓁} : refund-returns-clause-once-goal {𝓁}
-refund-returns-clause-once known =
-    let first = start known.args.price known.args.external in
-    let bound = kept step Valid (λ it. before_bank it.stage 1) asks_bank allows_retry stays once first
-          known.args.history.now tt in
-    grind_qf (known.run.ensures.value, bound, start_left known.args.price known.args.external 1)
+refund-returns-clause-once known before during after is =
+    rw (known.run.ensures.value, is) (
+      within step Valid (λ it. before_bank it.stage 1) asks_bank allows_retry stays once 1 (λ it _. at_most_one it)
+        _ before during after tt)
 
 pub refund-returns-clause-money {𝓁} : refund-returns-clause-money-goal {𝓁}
 refund-returns-clause-money known =
@@ -66,3 +69,30 @@ pub refund-returns-clause-provider_first {𝓁} : refund-returns-clause-provider
 refund-returns-clause-provider_first known external before after is never =
     rw (known.run.ensures.value, is) (
       until step Valid (λ it. Waits it.stage) IsntAccepted asks_bank stays waiting _ before after tt grind_qf never)
+
+each_once : (number : ℕ) → Affords step Valid (λ it. cond (ltb it.tries number) 1 0) (sends number) (λ _. 0)
+each_once number it command ok = grind_qf
+
+pub refund-returns-clause-each_try_once {𝓁} : refund-returns-clause-each_try_once-goal {𝓁}
+refund-returns-clause-each_try_once known number =
+    rw known.run.ensures.value (
+      at_most step Valid (λ it. cond (ltb it.tries number) 1 0) (sends number) stays (each_once number) _
+        known.args.history.now tt 1 grind_qf)
+
+-- Up to this try, and stuck at the bank with it: only its confirmation leads on.
+abbrev Stuck : Stage → Type 0
+Stuck types.Stage.AtBank = ⊤
+Stuck types.Stage.Done = ⊤
+Stuck _ = ⊥
+
+abbrev UpTo : ℕ → Refund → Type 0
+UpTo number it = (it.tries ≤ number) × (it.tries ≡ number → Stuck it.stage)
+
+up_to : (number : ℕ) → Hushed step Valid (UpTo number) (DoesntConfirm number) (sends (number + 1))
+up_to number it command ok calm other = ((grind_qf, λ same. grind_qf), grind_qf)
+
+pub refund-returns-clause-confirmed {𝓁} : refund-returns-clause-confirmed-goal {𝓁}
+refund-returns-clause-confirmed known number first before after is none =
+    rw (known.run.ensures.value, is) (
+      until step Valid (UpTo number) (DoesntConfirm number) (sends (number + 1)) stays (up_to number) _ before after tt
+        (omega, λ same. absurd (omega (first, same))) none)

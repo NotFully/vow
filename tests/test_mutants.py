@@ -60,6 +60,18 @@ MUTANTS = {
             "cond (order.cancelled || not (eqb amount order.due))",
         ),
     ],
+    "order/both: a payment after a cancellation buys": [
+        (
+            CODE,
+            "if paid || cancelled || amount",
+            "if paid || amount",
+        ),
+        (
+            SPEC,
+            "(order.cancelled || not (eqb amount order.due))",
+            "not (eqb amount order.due)",
+        ),
+    ],
     "order/both: a refund forgets the ones before": [
         (
             CODE,
@@ -118,37 +130,61 @@ MUTANTS = {
     "refund/both: the bank is asked again after a crash": [
         (
             CODE,
-            "                Command::Next => (self, Effect::CheckByHand),",
-            "                Command::Next => (self, Effect::SendBack(price)),",
+            "                Command::Next => (self, Effect::CheckByHand(tries)),",
+            "                Command::Next => (self, Effect::SendBack(tries, price)),",
         ),
         (
             SPEC,
-            "moves it types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, types.Effect.CheckByHand)",
-            "moves it types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, types.Effect.SendBack it.price)",
+            "moves _ tries types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, tries, types.Effect.CheckByHand tries)",
+            "moves price tries types.Stage.AtBank types.Command.Next = (types.Stage.AtBank, tries, types.Effect.SendBack tries price)",
         ),
     ],
     "refund/both: a declined refund is tried again": [
         (
             CODE,
-            "Command::BankFailed => (self, Effect::CheckByHand)",
-            "Command::BankFailed => (Refund { price, stage: Stage::Accepted }, Effect::CheckByHand)",
+            "Command::BankFailed => (self, Effect::CheckByHand(tries))",
+            "Command::BankFailed => (Refund { price, stage: Stage::Accepted, tries }, Effect::CheckByHand(tries))",
         ),
         (
             SPEC,
-            "types.Command.BankFailed = (types.Stage.AtBank,",
-            "types.Command.BankFailed = (types.Stage.Accepted,",
+            "moves _ tries types.Stage.AtBank types.Command.BankFailed = (types.Stage.AtBank,",
+            "moves _ tries types.Stage.AtBank types.Command.BankFailed = (types.Stage.Accepted,",
+        ),
+    ],
+    "refund/both: a second click allows another try": [
+        (
+            CODE,
+            "if number != tries {",
+            "if false {",
+        ),
+        (
+            SPEC,
+            "cond (eqb number tries) (types.Stage.Accepted, tries, types.Effect.GoOn)\n      (types.Stage.AtBank, tries, types.Effect.CheckByHand tries)",
+            "(types.Stage.Accepted, tries, types.Effect.GoOn)",
+        ),
+    ],
+    "refund/both: confirmations are saved up": [
+        (
+            CODE,
+            "                Command::BankDone => (Refund { price, stage: Stage::AtBank, tries }, Effect::CheckByHand(tries)),",
+            "                Command::BankDone => (Refund { price, stage: Stage::AtBank, tries }, Effect::CheckByHand(tries)),\n                Command::NotSent(_) => (self, Effect::SendBack(tries, price)),",
+        ),
+        (
+            SPEC,
+            "moves _ tries types.Stage.Accepted types.Command.BankDone",
+            "moves price tries types.Stage.Accepted (types.Command.NotSent _) = (types.Stage.Accepted, tries, types.Effect.SendBack tries price)\nmoves _ tries types.Stage.Accepted types.Command.BankDone",
         ),
     ],
     "refund/both: money goes before the provider agrees": [
         (
             CODE,
-            "Command::Next => (self, Effect::AskProvider)",
-            "Command::Next => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price))",
+            "Command::ProviderRefused => (Refund { price, stage: Stage::New, tries }, Effect::Refused)",
+            "Command::ProviderRefused => (Refund { price, stage: Stage::Accepted, tries }, Effect::Refused)",
         ),
         (
             SPEC,
-            "moves it types.Stage.Asked types.Command.Next = (types.Stage.Asked, types.Effect.AskProvider)",
-            "moves it types.Stage.Asked types.Command.Next = (types.Stage.AtBank, types.Effect.SendBack it.price)",
+            "types.Command.ProviderRefused = (types.Stage.New,",
+            "types.Command.ProviderRefused = (types.Stage.Accepted,",
         ),
     ],
     "coupon/both: a use costs nothing": [

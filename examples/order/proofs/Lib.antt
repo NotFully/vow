@@ -1,16 +1,18 @@
 from RattleGenerated.Prelude use ThisTarget
 mod proofs ⦃this_target : ThisTarget⦄ where
 
-from RattleGenerated.Prelude use cond, false, ltb, refl, ℕ, ◌-◌, ◌≡◌
+from RattleGenerated.Prelude use List, [], cond, false, ltb, refl, true, ℕ, ⊤, ◌-◌, ◌∷◌, ◌≡◌
 from Rattle.core.specs.Lemmas.Auto use auto
 from Rattle.order.crate.needs use
-    settle-returns-clause-capped-goal, settle-returns-clause-each_refund_once-goal, settle-returns-clause-money-goal,
+    settle-returns-clause-cancelled-goal, settle-returns-clause-capped-goal, settle-returns-clause-each_refund_once-goal, settle-returns-clause-money-goal,
     settle-returns-clause-once-goal, settle-returns-clause-paid_first-goal
-from Rattle.order.specs use IsntPayment, Valid, bought, moves_money, received, sends, sent, step
+from Rattle.order.specs use IsntPayment, Valid, bought, moves_money, received, sends, sent, start, step
 from Rattle.order.types use Command, Effect, Order
 use Rattle.order.types as types
-from Rattle.vow.specs.Lemmas.Promises use Affords, Hushed, Stays, at_most, covered, until
-from std.Path use ◌∙◌
+from Rattle.vow.specs use replay
+from Rattle.vow.specs.Lemmas.Promises use
+    Affords, Every, Hushed, Stays, at_most, calm_after, covered, replay_valid, segment, still, total, until
+from std.Path use ap, ◌∙◌
 
 pub ruleset default_tactic = auto
 
@@ -78,3 +80,36 @@ settle-returns-clause-paid_first known before after is unpaid =
     rw (known.run.ensures.value, is) (
       until step Valid (Waits known.args.due) (IsntPayment known.args.due) moves_money stays
         (waiting known.args.due) _ before after omega (refl, refl) unpaid)
+
+-- Cancelled without a payment: no command changes that.
+abbrev Over : Order → Type 0
+Over order = (order.paid ≡ false) × (order.cancelled ≡ true)
+
+abbrev Any : Command → Type 0
+Any _ = ⊤
+
+over : Hushed step Valid Over Any moves_money
+over order (types.Command.Pay _ _) ok calm _ = (grind, grind)
+over order types.Command.Cancel ok calm _ = (grind, grind)
+over order (types.Command.Refund _ _) ok calm _ = (grind, grind)
+
+all_are : (history : List Command) → Every Any history
+all_are [] = tt
+all_are (_ ∷ rest) = (tt, all_are rest)
+
+cancels : (order : Order) → order.paid ≡ false
+    → Over (step order types.Command.Cancel).0 × (moves_money (step order types.Command.Cancel).1 ≡ 0)
+cancels order unpaid = (grind, grind)
+
+pub settle-returns-clause-cancelled {𝓁} : settle-returns-clause-cancelled-goal {𝓁}
+settle-returns-clause-cancelled known before during after is unpaid =
+    let due = known.args.due in
+    let here = replay step (start due) before in
+    let waits = calm_after step Valid (Waits due) (IsntPayment due) moves_money stays (waiting due) (start due) before
+          omega (refl, refl) unpaid in
+    let fine = replay_valid step Valid stays (start due) before omega in
+    let now = cancels here waits.0 in
+    rw (known.run.ensures.value, is) (
+      ap (total moves_money) (segment step (start due) before (types.Command.Cancel ∷ during) after)
+      ∙ omega (now.1, still step Valid Over Any moves_money stays over (step here types.Command.Cancel).0 during
+            (stays here types.Command.Cancel fine) now.0 (all_are during)))

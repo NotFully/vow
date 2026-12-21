@@ -15,16 +15,17 @@ pub enum Command {
     ProviderRefused,
     BankDone,
     BankFailed,
-    /// A person has checked with the bank that the money never left. This allows one more try.
-    NotSent,
+    /// A person has checked with the bank that this try sent no money, and never will. This allows the next one.
+    NotSent(u64),
 }
 
 #[derive(Clone, Copy)]
 pub enum Effect {
     AskProvider,
-    SendBack(u64),
-    /// Nobody knows whether the money left, or the bank said no. A person has to look.
-    CheckByHand,
+    /// The number of the try, from 1, and how much to return.
+    SendBack(u64, u64),
+    /// Nobody knows whether this try sent the money, or the bank said no. A person has to look.
+    CheckByHand(u64),
     /// Send `Next`.
     GoOn,
     /// The provider won't take the ticket back.
@@ -46,7 +47,12 @@ pub enum Stage {
 }
 
 #[derive(Clone, Copy)]
-pub struct Refund { price: u64, stage: Stage }
+pub struct Refund {
+    price: u64,
+    stage: Stage,
+    /// How often the bank was asked.
+    tries: u64,
+}
 
 impl Process for Refund {
     type Command = Command;
@@ -56,29 +62,40 @@ impl Process for Refund {
 
     #[total]
     fn apply(self, command: Command) -> (Refund, Effect) {
-        let price = self.price;
-        match self.stage {
+        let Refund { price, stage, tries } = self;
+        match stage {
             Stage::New => match command {
-                Command::Next => (Refund { price, stage: Stage::Asked }, Effect::AskProvider),
+                Command::Next => (Refund { price, stage: Stage::Asked, tries }, Effect::AskProvider),
                 _ => (self, Effect::GoOn),
             },
             Stage::Asked => match command {
                 Command::Next => (self, Effect::AskProvider),
-                Command::ProviderAccepted => (Refund { price, stage: Stage::Accepted }, Effect::GoOn),
-                Command::ProviderRefused => (Refund { price, stage: Stage::New }, Effect::Refused),
+                Command::ProviderAccepted => (Refund { price, stage: Stage::Accepted, tries }, Effect::GoOn),
+                Command::ProviderRefused => (Refund { price, stage: Stage::New, tries }, Effect::Refused),
                 _ => (self, Effect::GoOn),
             },
             Stage::Accepted => match command {
-                Command::Next => (Refund { price, stage: Stage::AtBank }, Effect::SendBack(price)),
+                Command::Next => {
+                    if tries == u64::MAX {
+                        return (self, Effect::CheckByHand(tries));
+                    }
+                    (Refund { price, stage: Stage::AtBank, tries: tries + 1 }, Effect::SendBack(tries + 1, price))
+                }
                 // The person was wrong: the money did leave.
-                Command::BankDone => (Refund { price, stage: Stage::AtBank }, Effect::CheckByHand),
+                Command::BankDone => (Refund { price, stage: Stage::AtBank, tries }, Effect::CheckByHand(tries)),
                 _ => (self, Effect::GoOn),
             },
             Stage::AtBank => match command {
-                Command::Next => (self, Effect::CheckByHand),
-                Command::BankFailed => (self, Effect::CheckByHand),
-                Command::BankDone => (Refund { price, stage: Stage::Done }, Effect::Done),
-                Command::NotSent => (Refund { price, stage: Stage::Accepted }, Effect::GoOn),
+                Command::Next => (self, Effect::CheckByHand(tries)),
+                Command::BankFailed => (self, Effect::CheckByHand(tries)),
+                Command::BankDone => (Refund { price, stage: Stage::Done, tries }, Effect::Done),
+                Command::NotSent(number) => {
+                    // A second click, or a word about an earlier try, allows nothing.
+                    if number != tries {
+                        return (self, Effect::CheckByHand(tries));
+                    }
+                    (Refund { price, stage: Stage::Accepted, tries }, Effect::GoOn)
+                }
                 _ => (self, Effect::GoOn),
             },
             Stage::Done => (self, Effect::Done),
@@ -90,14 +107,23 @@ impl Process for Refund {
 #[total]
 pub fn refund(price: u64, external: bool, history: &[Command]) -> Vec<Effect>
     ensures is { result ≡ specs.effects specs.step (specs.start price external) history.now }
-    ensures once { specs.total specs.asks_bank result ≤ 1 + specs.total specs.allows_retry history.now }
+    // In any part of the history the bank is asked once, and once more for each confirmation in that part.
+    ensures once {
+        (before during after : List types.Command) → history.now ≡ before ++ (during ++ after)
+        → specs.total specs.asks_bank (specs.part before during result) ≤ 1 + specs.total specs.allows_retry during
+    }
+    ensures each_try_once { (number : ℕ) → specs.total (specs.sends number) result ≤ 1 }
+    ensures confirmed {
+        (number : ℕ) → 1 ≤ number → (before after : List types.Command) → history.now ≡ before ++ after
+        → specs.Unconfirmed number before → specs.total (specs.sends (number + 1)) (take (length before) result) ≡ 0
+    }
     ensures money { specs.total specs.sent result ≤ price + specs.total (specs.not_sent price) history.now }
     ensures provider_first {
         external ≡ true → (before after : List types.Command) → history.now ≡ before ++ after
         → specs.NeverAccepted before → specs.total specs.asks_bank (take (length before) result) ≡ 0
     }
 {
-    vow::run(Refund { price, stage: if external { Stage::New } else { Stage::Accepted } }, history)
+    vow::run(Refund { price, stage: if external { Stage::New } else { Stage::Accepted }, tries: 0 }, history)
 }
 
 #[unconfined]

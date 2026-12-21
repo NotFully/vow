@@ -32,6 +32,14 @@ pub later : {S C E : Type 0} (step : S → C → S × E) (state : S) (before aft
 later step state [] after = refl
 later step state (command ∷ rest) after = later step (step state command).0 rest after
 
+-- A part of a history is answered like a history of its own, which starts from what came before it.
+pub segment : {S C E : Type 0} (step : S → C → S × E) (state : S) (before during after : List C)
+    → part before during (effects step state (before ++ (during ++ after)))
+      ≡ effects step (replay step state before) during
+segment step state before during after =
+    ap (take (length during)) (later step state before (during ++ after))
+    ∙ earlier step (replay step state before) during after
+
 -- So a restart loses nothing: going on from the recovered state is going on.
 pub resumes : {S C E : Type 0} (step : S → C → S × E) (state : S) (before after : List C)
     → effects step state (before ++ after)
@@ -85,6 +93,18 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
   covered left spends earns stays affords state history ok empty =
       omega (kept left spends earns stays affords state history ok, empty)
 
+  -- The same within any part of a history: income from before it can't be saved up for it.
+  -- `limit` bounds what can be left in any state.
+  pub within : (left : S → ℕ) (spends : E → ℕ) (earns : C → ℕ) → Stays → Affords left spends earns
+      → (limit : ℕ) → ((state : S) → valid state → left state ≤ limit)
+      → (state : S) (before during after : List C) → valid state
+      → total spends (part before during (effects step state (before ++ (during ++ after)))) ≤ limit + total earns during
+  within left spends earns stays affords limit bounded state before during after ok =
+      let here = replay step state before in
+      let fine = replay_valid stays state before ok in
+      omega (ap (total spends) (segment step state before during after), bounded here fine,
+        kept left spends earns stays affords here during fine)
+
   -- ## Silence
   -- While a state is `quiet` and only `allowed` commands come, some effect doesn't.
   mod _ (quiet : S → Type 0) (allowed : C → Type 0) (spends : E → ℕ) where
@@ -117,11 +137,15 @@ mod _ {S C E : Type 0} (step : S → C → S × E) (valid : S → Type 0) where
         → total spends (part before (stop ∷ during) (effects step state (before ++ ((stop ∷ during) ++ after)))) ≡ 0
     silent stays stop stops hushed state before during after ok every =
         let here = replay step state before in
-        let now = stops here (replay_valid stays state before ok) in
-        let same : part before (stop ∷ during) (effects step state (before ++ ((stop ∷ during) ++ after)))
-                ≡ effects step here (stop ∷ during) =
-            ap (take (length (stop ∷ during))) (later step state before ((stop ∷ during) ++ after))
-            ∙ earlier step here (stop ∷ during) after in
-        ap (total spends) same
-        ∙ omega (now.1, still stays hushed (step here stop).0 during
-              (stays here stop (replay_valid stays state before ok)) now.0 every)
+        let fine = replay_valid stays state before ok in
+        let now = stops here fine in
+        ap (total spends) (segment step state before (stop ∷ during) after)
+        ∙ omega (now.1, still stays hushed (step here stop).0 during (stays here stop fine) now.0 every)
+
+    -- A state stays quiet through allowed commands.
+    pub calm_after : Stays → Hushed → (state : S) (history : List C) → valid state → quiet state
+        → Every allowed history → quiet (replay step state history)
+    calm_after stays hushed state [] ok calm every = calm
+    calm_after stays hushed state (command ∷ rest) ok calm every =
+        calm_after stays hushed (step state command).0 rest (stays state command ok)
+          (hushed state command ok calm every.0).0 every.1

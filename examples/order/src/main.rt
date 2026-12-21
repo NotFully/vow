@@ -92,10 +92,17 @@ pub fn settle(due: u64, history: &[Command]) -> Vec<Effect>
     ensures once { specs.total specs.bought result ≤ 1 }
     ensures each_refund_once { (number : ℕ) → specs.total (specs.sends number) result ≤ 1 }
     ensures capped { specs.total specs.sent result ≤ due }
+    // This also counts repeats and payments under review. Together with `capped` and `paid_first` it is exact.
     ensures money { specs.total specs.sent result ≤ specs.total specs.received history.now }
     ensures paid_first {
         (before after : List types.Command) → history.now ≡ before ++ after → specs.Unpaid due before
         → specs.total specs.moves_money (take (length before) result) ≡ 0
+    }
+    // A cancellation that overtakes the payment is final.
+    ensures cancelled {
+        (before during after : List types.Command)
+        → history.now ≡ before ++ ((types.Command.Cancel ∷ during) ++ after) → specs.Unpaid due before
+        → specs.total specs.moves_money (specs.part before (types.Command.Cancel ∷ during) result) ≡ 0
     }
 {
     vow::run(Order { due, payment: 0, paid: false, cancelled: false, refunded: 0, refunds: 0 }, history)

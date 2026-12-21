@@ -12,7 +12,7 @@
 
 - 无论银行重复通知多少次，票**最多只买一次**。
 - 退回的钱**不会多于**已支付的钱。
-- 取消之后，在有人恢复订阅之前**不再扣款**。
+- 取消之后，在有人恢复订阅之前**不会再决定扣款**。
 
 你只需证明单独一步遵守承诺。库会证明任何命令历史都遵守它，无论是重复、迟到还是重启，也无论顺序如何。
 
@@ -188,6 +188,7 @@ bin/promo && echo works
 | 最多 *N* 次 | `at_most` | 每个动作都不超出 *N* 的剩余部分 |
 | 支出不超过收入 | `covered` | 动作只消耗命令带来的预算 |
 | 最多 *N* 次，外加命令所允许的次数 | `kept` | 同上，但起初就有剩余 |
+| 在历史的任何一段中同样成立 | `within` | 同上，并给出剩余量的上限 |
 | 某命令之后保持沉默 | `silent` | 该命令开启沉默，允许的命令都不会打破它 |
 | 某命令之前保持沉默 | `until` | 同上，但从一开始就沉默 |
 | 后来的命令不会改变先前的回答 | `earlier` | 无需证明：它对所有流程成立 |
@@ -200,9 +201,9 @@ bin/promo && echo works
 | 示例 | 证明了什么 |
 |---|---|
 | [`coupon`](../examples/coupon) | 一个优惠码给出折扣的次数不超过其上限。 |
-| [`order`](../examples/order) | 票最多买一次，每笔退款最多发送一次。退款既不超过价格，也不超过银行报告的已付金额，并且在收到金额正确的付款之前，既不会买票也不会退款。 |
+| [`order`](../examples/order) | 票最多买一次，每笔退款最多发送一次。退款既不超过价格，也不超过银行报告的已付金额，并且在收到金额正确的付款之前，既不会买票也不会退款。在此之前的取消是最终的。 |
 | [`subscription`](../examples/subscription) | 每个周期最多扣款一次，从取消到下一次恢复之间没有扣款。 |
-| [`refund`](../examples/refund) | 最多向银行请求一次，此外每当有人确认钱没有转出时才允许再请求一次。在票务供应商同意之前绝不会请求。 |
+| [`refund`](../examples/refund) | 每次尝试最多向银行请求一次，而新的尝试需要有人确认上一次没有转出钱。在票务供应商同意之前绝不会请求。 |
 
 审阅示例时，先读 `src/main.rt` 中的 `ensures` 行，再读 `specs/Lib.antt`：承诺统计的是什么，以及步骤应当如何。代码是否与之一致，由机器检查。
 
@@ -214,8 +215,8 @@ bin/promo && echo works
 from vow_client import Core
 
 refund = Core("refund")
-refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 5000)
-refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand",)
+refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
+refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand", 1)
 ```
 
 在第二次调用中，宿主（也就是你的服务）在 `send_back` 之后崩溃，不知道银行是否收到了请求。核心不会再次请求银行，而是让人工去核实。
@@ -224,8 +225,8 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 1. **在同一个事务中、持锁保存命令并取得它的决定。** 否则两个工作进程会读到相同的历史，并且都把钱转出去。
 2. **只执行你自己那条命令的动作。** 其他动作属于保存它们的一方。
-3. **给每条传入的命令一个键**，例如 webhook 的 id，并且只保存一次。
-4. **为决定与执行之间的崩溃做好准备。** 如果对方支持幂等键，就用同一个键再次执行。如果不支持，就绝不重复，而是让人工核实。
+3. **为每条传入的命令标明来源**，例如 webhook 的 id，并且只保存一次。命令曾经来过，并不表示它的动作已经执行。
+4. **为决定与执行之间的崩溃或超时做好准备。** 如果对方支持幂等键，就用同一个键再次执行，要先于任何更新的动作，并且在键过期之前。如果不支持，就绝不重复，而是让人工核实。
 
 [`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了前三条。下面是一个完整的退款宿主，取自 [`example_host.py`](../python/example_host.py)，该文件展示了第四条的两种做法：
 
@@ -242,14 +243,14 @@ def refund(journal, ticket, price, provider, bank):
         if effect[0] == "ask_provider":
             command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[1]) else "bank_failed"
+            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
         elif effect[0] == "go_on":
             command = "next"
         else:
-            return effect[0]  # done, refused or check_by_hand
+            return effect  # done, refused, or check_by_hand with the number of the try
 ```
 
-[`test_hosts.py`](../tests/test_hosts.py) 会在每个位置让这些宿主崩溃，并让两个工作进程竞争 300 次。本 README 的早期版本没有加锁，结果钱被转出了两次。
+[`test_hosts.py`](../tests/test_hosts.py) 会在每个位置让这些宿主崩溃，让两个工作进程相互竞争，并让银行和商店出错。本 README 的早期版本没有加锁，结果钱被转出了两次。确认钱没有转出的人必须有把握：一个缓慢的银行请求可能仍在进行中。
 
 ## 哪些没有被证明
 
@@ -259,7 +260,7 @@ def refund(journal, ticket, price, provider, bank):
 - **核心外围的文本处理。** `host.rt` 只被证明是内存安全的。读取和输出是否正确，仅由测试检查。
 - **Rattle 本身。** 你需要信任它的前端、证明检查器和 x86 模型，而它们[存在已知漏洞](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md)。在这里还需要信任预编译的编译器及其附带的标准库证明记录。
 
-这些示例有意保持简单。分期支付的订单会转交人工处理。晚于后续周期到达的周期会被放弃。迟到的恢复命令会恢复订阅，除非被键拦下。
+这些示例有意保持简单。分期支付的订单会转交人工处理。晚于后续周期到达的周期会被放弃。迟到的恢复命令会恢复订阅，除非它的来源已经出现过。
 
 ## 常见问题
 

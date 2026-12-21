@@ -12,7 +12,7 @@
 
 - The tickets are bought **at most once**, however often the bank repeats itself.
 - **No more money** goes back than was paid.
-- After a cancellation, **nothing is charged** until someone resumes.
+- After a cancellation, **no charge is decided** until someone resumes.
 
 You prove that a single step keeps the promise. The library proves that every history of commands keeps it, with repeats, late arrivals and restarts, in any order.
 
@@ -188,6 +188,7 @@ It found the case itself: one use is left, a discount is given, and one use is s
 | At most *N* times | `at_most` | Each effect fits in what is left of *N* |
 | No more out than in | `covered` | Effects spend only what commands have earned |
 | At most *N*, plus what commands allow | `kept` | The same, with something left at the start |
+| The same in any part of the history | `within` | The same, and a limit on what can be left |
 | Silence after a command | `silent` | The command starts the silence, and no allowed command breaks it |
 | Silence until a command | `until` | The same, from the start |
 | Later commands never change earlier answers | `earlier` | Nothing: it holds for every process |
@@ -200,9 +201,9 @@ They are in [`Promises.antt`](vow/lemmas/Promises.antt), with comments. The code
 | Example | What is proved |
 |---|---|
 | [`coupon`](examples/coupon) | A code gives a discount no more often than its limit allows. |
-| [`order`](examples/order) | Tickets are bought at most once, and each refund is sent at most once. Refunds never exceed the price or what the bank reported as paid, and nothing is bought or returned before a payment of the right amount. |
+| [`order`](examples/order) | Tickets are bought at most once, and each refund is sent at most once. Refunds never exceed the price or what the bank reported as paid, and nothing is bought or returned before a payment of the right amount. A cancellation before that is final. |
 | [`subscription`](examples/subscription) | Each period is charged at most once, and none between a cancellation and the next resume. |
-| [`refund`](examples/refund) | The bank is asked once at most, plus once for each time that a person confirms that the money never left. It is never asked before the ticket's provider agrees. |
+| [`refund`](examples/refund) | The bank is asked at most once for each try, and a new try needs a person's word that the last one sent no money. It is never asked before the ticket's provider agrees. |
 
 To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.antt`: what the promises count, and the step. The machine checks that the code does the same.
 
@@ -214,8 +215,8 @@ To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.
 from vow_client import Core
 
 refund = Core("refund")
-refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 5000)
-refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand",)
+refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
+refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  # ("check_by_hand", 1)
 ```
 
 In the second call the host, which is your service, died after `send_back` and doesn't know whether the bank heard it. The core won't ask the bank again. It sends a person to look.
@@ -224,8 +225,8 @@ In the second call the host, which is your service, died after `send_back` and d
 
 1. **Store the command and get its decision in one transaction, under a lock.** Otherwise two workers read the same history, and both send the money.
 2. **Perform only the effect of your own command.** The others belong to whoever stored them.
-3. **Give each incoming command a key**, such as the id of a webhook, and store it once.
-4. **Plan for a crash between deciding and performing.** If the other side takes an idempotency key, perform the effect again with the same key. If it doesn't, never repeat it, and let a person look.
+3. **Name the source of each incoming command**, such as the id of a webhook, and store it once. That it came before doesn't mean that its effect was performed.
+4. **Plan for a crash or a timeout between deciding and performing.** If the other side takes an idempotency key, perform the effect again under the same key, before anything newer and before the key expires. If it doesn't, never repeat it, and let a person look.
 
 [`vow_journal.py`](python/vow_journal.py) does the first three with SQLite. This is a complete host for refunds, from [`example_host.py`](python/example_host.py), which shows both answers to the fourth:
 
@@ -242,14 +243,14 @@ def refund(journal, ticket, price, provider, bank):
         if effect[0] == "ask_provider":
             command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[1]) else "bank_failed"
+            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
         elif effect[0] == "go_on":
             command = "next"
         else:
-            return effect[0]  # done, refused or check_by_hand
+            return effect  # done, refused, or check_by_hand with the number of the try
 ```
 
-[`test_hosts.py`](tests/test_hosts.py) kills these hosts at every point and races two workers 300 times. An earlier version of this README had no lock, and sent the money twice.
+[`test_hosts.py`](tests/test_hosts.py) kills these hosts at every point, races two workers and lets the bank and the shop fail. Earlier versions of this README had no lock, and sent the money twice. A person who confirms that no money was sent has to be sure of it: a slow call to the bank may still be under way.
 
 ## What isn't proved
 
@@ -259,7 +260,7 @@ def refund(journal, ticket, price, provider, bank):
 - **The text around the core.** `host.rt` is proved memory safe. That it reads and prints the right thing is only tested.
 - **Rattle.** You trust its front end, its proof checker and its model of x86, which [have known holes](https://github.com/anthropics/rattle/blob/main/rattle/docs/THREAT_MODEL.md), and here also the prebuilt compiler and its recorded proofs of the standard library.
 
-The examples are small on purpose. An order paid in parts goes to a person. A billing period that arrives after a later one is given up. A resume that is delivered late resumes the subscription, unless a key catches it.
+The examples are small on purpose. An order paid in parts goes to a person. A billing period that arrives after a later one is given up. A resume that is delivered late resumes the subscription, unless its source is known.
 
 ## FAQ
 

@@ -96,18 +96,26 @@ def refund(start, commands):
         ("at_bank", "next"): ("at_bank", "check_by_hand"),
         ("at_bank", "bank_failed"): ("at_bank", "check_by_hand"),
         ("at_bank", "bank_done"): ("done", "done"),
-        ("at_bank", "not_sent"): ("accepted", "go_on"),
     }
-    stage = "new" if kind == "external" else "accepted"
+    stage, tries = "new" if kind == "external" else "accepted", 0
     for command in commands:
-        stage, effect = moves.get((stage, command), (stage, "done" if stage == "done" else "go_on"))
-        yield (effect, int(price)) if effect == "send_back" else (effect,)
+        if stage == "at_bank" and command.startswith("not_sent"):
+            confirmed = int(command.split()[1]) == tries
+            stage, effect = ("accepted", "go_on") if confirmed else (stage, "check_by_hand")
+        else:
+            stage, effect = moves.get((stage, command), (stage, "done" if stage == "done" else "go_on"))
+        tries += effect == "send_back"
+        yield {"send_back": (effect, tries, int(price)), "check_by_hand": (effect, tries)}.get(effect, (effect,))
 
 
 def random_refund(r):
-    answers = ["provider_accepted", "provider_refused", "bank_done", "bank_failed", "not_sent"]
+    answers = ["provider_accepted", "provider_accepted", "provider_refused", "bank_done", "bank_failed"]
     price = r.choice([0, 1, 5000, BIG, r.randrange(BIG)])
-    return f"{r.choice(['external', 'own'])} {price}", [lambda: "next", lambda: r.choice(answers)]
+    return f"{r.choice(['external', 'own'])} {price}", [
+        lambda: "next",
+        lambda: r.choice(answers),
+        lambda: f"not_sent {r.choice([1, 1, 1, 2, 2, 3, 257, 2**32 + 1])}",
+    ]
 
 
 # Each of these has to be refused as a whole. None may be read as some other command.
@@ -118,7 +126,7 @@ MALFORMED = {
         ("order 5", ["refund 1 -1"]), ("order 5", ["cancel "]), ("order 5", ["cancel 1"]), ("order 5", ["order 1"]),
     ],
     "subscription": [("subscription 1", []), ("subscription", ["due"]), ("subscription", [f"due {2**32}"]), ("subscription", ["subscription"])],
-    "refund": [("own", []), ("external x", []), ("own 5", ["next 1"]), ("own 5", ["Next"]), ("own 5", ["own 1"])],
+    "refund": [("own", []), ("external x", []), ("own 5", ["next 1"]), ("own 5", ["Next"]), ("own 5", ["own 1"]), ("own 5", ["not_sent"]), ("own 5", ["not_sent 1 1"])],
 }
 
 

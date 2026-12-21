@@ -3,7 +3,7 @@ from RattleGenerated.Prelude use List, cond, eqb, false, leb, ltb, not, true, �
 from Rattle.order.types use Command, Effect, Order
 use Rattle.order.types as types
 pub from Rattle.vow.specs use effects
-pub from Rattle.vow.specs.Lemmas.Promises use Every, total
+pub from Rattle.vow.specs.Lemmas.Promises use Every, part, total
 
 abbrev pub Valid : Order → Type 0
 Valid order = order.refunded ≤ order.due
