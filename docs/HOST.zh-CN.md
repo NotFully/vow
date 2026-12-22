@@ -22,9 +22,9 @@ jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message
 | 动作 | 崩溃之后 | 示例 |
 |---|---|---|
 | 对方无法识别重复的调用 | 绝不重复，让人工核实 | `refund` |
-| 带幂等键的短调用 | 用同一个键重复，要先于任何更新的动作，并且在键过期之前 | `order`, `bill` |
+| 带幂等键的短调用 | 用同一个键重复，要先于任何更新的动作，并且在键过期之前 | `order`、`bill` |
 | 耗时且可以重做的工作 | 告诉核心这次尝试失败了，由它决定是否再试 | `work` |
-| 无法重复、且直到最后一刻都可能被禁止的操作 | 只开始一次，绝不再来，让人工核实 | `act`, `guarded` |
+| 无法重复、且直到最后一刻都可能被禁止的操作 | 只开始一次，绝不再来，让人工核实 | `act`、`guarded` |
 
 **没有回应，不等于没有发生。** 超时或连接中断可能出现在钱已经转出之后。把它当作崩溃，按表中同一行处理。只有对方明确说“不”，才算是“不”。
 
@@ -47,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite 把日志放在一台机器上，并且会锁住整个文件。如果工作进程分布在多台机器上，[`vow_postgres.py`](../python/vow_postgres.py) 通过 psycopg 3 在 Postgres 中保存同样的日志，每次只锁一个流程：
+SQLite 把日志放在一台机器上，并且会锁住整个文件。如果工作进程分布在多台机器上，[`vow_postgres.py`](../python/vow_postgres.py) 通过 psycopg 3 在 Postgres 中保存同样的日志，只锁住当前处理的那个任务或订单，其他的照常进行：
 
 ```python
 import psycopg

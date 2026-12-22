@@ -47,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite guarda el diario en una sola máquina y bloquea el archivo entero. Si los workers están en varias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) guarda el mismo diario en Postgres, con psycopg 3, y bloquea un solo proceso a la vez:
+SQLite guarda el diario en una sola máquina y bloquea el archivo entero. Si los workers están en varias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) guarda el mismo diario en Postgres, con psycopg 3, y bloquea solo la tarea o el pedido en curso, mientras los demás siguen:
 
 ```python
 import psycopg
