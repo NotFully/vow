@@ -36,6 +36,7 @@ ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
 QUERIES = {"execute", "executemany", "executescript", "commit", "sendall"}  # what a database or its client calls in C
 GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
+NAP = 2  # seconds more for those who only sleep, such as a client that waits before it asks again
 
 
 class Crash(BaseException):
@@ -182,9 +183,14 @@ class Worker:
         self.go.release()
 
     def awaits(self):
-        """Whether its event loop has nothing to do but wait."""
+        """What its event loop waits for: "a timer", as in `asyncio.sleep`, "a connection", or "nothing" that can still
+        come. None if it doesn't wait. The loop itself always listens to one socket of its own."""
         frame = sys._current_frames().get(self.thread.ident)
-        return bool(frame) and frame.f_globals.get("__name__") == "selectors"
+        if not frame or frame.f_globals.get("__name__") != "selectors" or not frame.f_back:
+            return None
+        if frame.f_back.f_locals.get("timeout", 0) is not None:
+            return "a timer"
+        return "a connection" if len(frame.f_locals["self"].get_map() or ()) > 1 else "nothing"
 
     # The rest of this class runs in the worker's own thread.
     def _run(self):
@@ -522,10 +528,13 @@ class Explorer:
                     if worker.state == "running" and worker not in told:
                         told.add(worker)
                         worker.stop()
-                if time.monotonic() > quiet:
+                if time.monotonic() > quiet and self.live and not self.waiting():
                     if order == "stop":
                         return
-                    if any(worker.awaits() for worker in self.live):
+                    awaited = {worker.awaits() for worker in self.live}
+                    if "a timer" in awaited and time.monotonic() < quiet + NAP:
+                        continue
+                    if "nothing" in awaited:
                         self.died = True
                         raise RuntimeError(OWN_LOOP + "One of them awaits something that never came")
                     self.died = True  # so nobody waits as long for them again

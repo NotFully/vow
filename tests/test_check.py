@@ -20,7 +20,7 @@ from vow_check import (  # noqa: E402
 )
 
 ME = [sys.modules[__name__]]
-SECONDS = 4
+SECONDS = 10 if sys.platform == "darwin" else 4  # the Macs of GitHub are slow to start processes
 
 
 def database(world, *statements, timeout=5):
@@ -872,6 +872,23 @@ RIGHT = [
 ] * hasattr(os, "fork")
 
 
+def naps(world):
+    done = set()
+
+    async def handle(message):
+        await asyncio.sleep(0.4)  # really, as a client does before it asks again
+        done.add(message.id)
+
+    return handle, lambda: sorted(done)
+
+
+def sleepers():
+    """After a death, those who only sleep aren't taken for those who wait for good."""
+    report = check_handler(naps, watch=ME, runs=12, seconds=60)
+    assert report.runs, f"not one run ended in {report}"
+    print(f"[ok] fine: a handler that naps, {report.runs} runs, {report.crashes} crashes", flush=True)
+
+
 def misuse():
     """What the checker can't check, it has to say so soon, and not call the code broken."""
     def loops(world):
@@ -991,6 +1008,7 @@ def main():
     assert not os.environ.get("VOW_CHECK_PLAIN") or not proved()
     if chosen != "right":
         tells_what_it_missed()
+        sleepers()
         misuse()  # its workers wait for good
 
 
