@@ -1,0 +1,12 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A program that uses vow. It is named after its folder, so the copy that tools/new.sh makes builds as it is.
+# The template itself isn't a program yet, so `bazel build //...` leaves it out.
+rattle_binary(
+    name = package_name().split("/")[-1],
+    tags = ["manual"] if package_name() == "template" else [],
+    deps = [
+        "//vow",
+        "@rattle//library/std",
+    ],
+)
