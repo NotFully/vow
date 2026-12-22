@@ -8,6 +8,9 @@
 
 [English](../README.md) · [Русский](README.ru.md) · [简体中文](README.zh-CN.md) · **Español** · [Português](README.pt-BR.md) · [Deutsch](README.de.md)
 
+- **¿Escribes en Rattle?** Usa `vow`, la biblioteca: el compilador demuestra que tu proceso cumple sus promesas.
+- **¿Escribes en Python?** Usa [`vow-check`](CHECK.md), `pip install vow-check`: hace caer tu código, repite mensajes y provoca carreras para encontrar dónde falla. No necesitas Rattle.
+
 `vow` es una biblioteca para [Rattle](https://github.com/anthropics/rattle), el lenguaje de Anthropic parecido a Rust cuyo compilador comprueba demostraciones sobre tu código. Sirve para procesos en los que algo no debe ocurrir nunca dos veces, demasiado a menudo, demasiado tarde o sin permiso: reservas, aprobaciones, tareas, pagos, las acciones de un agente de IA.
 
 - Un asiento, una mesa o un nombre de usuario tiene **un solo titular a la vez**. A quien se le dijo «es tuyo hasta las ocho» puede confirmarlo hasta las ocho.

@@ -8,6 +8,9 @@
 
 **English** · [Русский](docs/README.ru.md) · [简体中文](docs/README.zh-CN.md) · [Español](docs/README.es.md) · [Português](docs/README.pt-BR.md) · [Deutsch](docs/README.de.md)
 
+- **You write Rattle?** Take `vow`, the library: the compiler proves that your process keeps its promises.
+- **You write Python?** Take [`vow-check`](docs/CHECK.md), `pip install vow-check`: it crashes, repeats and races your code to find where it breaks. No Rattle needed.
+
 `vow` is a library for [Rattle](https://github.com/anthropics/rattle), Anthropic's Rust-like language whose compiler checks proofs about your code. It is for processes where something must never happen twice, too often, too late or without permission: bookings, approvals, jobs, payments, the actions of an AI agent.
 
 - A seat, a table or a username has **one holder at a time**. Who was told "it is yours until eight" can confirm it until eight.

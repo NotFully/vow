@@ -8,6 +8,9 @@
 
 [English](../README.md) · [Русский](README.ru.md) · **简体中文** · [Español](README.es.md) · [Português](README.pt-BR.md) · [Deutsch](README.de.md)
 
+- **你写 Rattle？** 用 `vow` 这个库：编译器会证明你的流程遵守承诺。
+- **你写 Python？** 用 [`vow-check`](CHECK.md)，`pip install vow-check`：它让你的代码崩溃、重复发送消息、制造竞争，找出代码会在哪里出错。不需要 Rattle。
+
 `vow` 是一个用于 [Rattle](https://github.com/anthropics/rattle) 的库。Rattle 是 Anthropic 推出的类 Rust 语言，它的编译器会检查关于代码的证明。`vow` 面向这样的流程：某件事绝不能重复发生、过于频繁或过晚发生，也不能未经许可就发生，例如预订、审批、任务、支付，以及 AI 智能体的操作。
 
 - 一个座位、一张餐桌或一个用户名**同一时刻只有一个持有者**。被告知“八点前归你”的人，在八点前都可以确认。
