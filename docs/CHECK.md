@@ -8,7 +8,7 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
@@ -61,6 +61,27 @@ For a request to a web page, which nobody repeats, pass `repeats=False`. Then ea
 ```python
 check_handler(make, repeats=False, crashes=False)     # does it lose updates when two come at once?
 ```
+
+## Real processes
+
+Workers are threads by default, and their death is an exception. That is fast, but `with` and `finally` still clean up after it, and all of them share one memory. With `processes=True` each worker is a process of its own, and dies by a real `kill -9`:
+
+```python
+check_handler(make, processes=True)
+```
+
+This finds two mistakes that threads hide:
+
+- **What `with` would have cleaned up**: a lock file, or a row that says "busy", often made by a library. After a `kill -9` it stays, and nobody gets in any more.
+- **What only one process can see**: a `threading.Lock`, or a set of what was done, when your service runs in several processes.
+
+It works for `check_handler` and `check_rule`, on Linux and macOS, and takes about three times as long for each run.
+
+- Workers begin as copies (`fork`) of your test. **Open connections, pools and executors inside the handler**, and not in `make`, since copies can't share them.
+- **Storage has to be outside the memory**: a file, a database, a server. What a worker changes in a variable is gone when it ends, and `state()` doesn't see it.
+- What `state()` returns has to be something that `pickle` takes.
+- Programs that a worker started die with it. Threads that it started end when the handler returns.
+- What workers print is shown, but pytest's `capsys` doesn't see it. `capfd` does.
 
 ## What must not happen twice
 
@@ -256,6 +277,7 @@ A lease that is shorter than the work lets a second worker in. To test that, say
 | `work_takes` | `0` | Up to how many seconds of `world.clock` the work takes |
 | `crashes` | `True` | Whether workers may die (`check_handler`, `check_rule`) |
 | `repeats` | `True` | Whether messages come again (`check_handler`) |
+| `processes` | `False` | Whether workers are [real processes](#real-processes) (`check_handler`, `check_rule`) |
 | `seconds`, `runs` | `10`, `2000` | It stops at whichever comes first |
 | `seed` | none | Only this run |
 | `watch` | your files | The modules where workers may be stopped. By default it is every file under the current folder that isn't an installed package |
@@ -269,9 +291,9 @@ When `deliver` returns without doing the work, the checker takes that as "not no
 
 - **It searches, and doesn't prove.** Half of the runs go through the places to stop a worker one after the other, and half are up to chance. The judge is proved, except in `check_handler` and `check_rule`. Your code is only tested, though on far more orders of events than you would write down.
 - **It stops workers between lines of your Python**, and before each database query that a line of yours sends, also from inside a library. They may die there too. That works for `sqlite3` and for clients that are written in Python. What happens inside other libraries it doesn't see. `watch` takes modules and packages.
-- **All workers are threads of one process.** So whatever belongs to a process is shared here: a `threading.Lock` (code that relies on it passes here, and fails with two processes), but also the pid, `fcntl.lockf`, and raw file descriptors, which a dead worker doesn't close. Code that tells workers apart by pid, or locks with `lockf`, looks broken here.
+- **All workers are threads of one process**, unless you pass [`processes=True`](#real-processes). So whatever belongs to a process is shared here: a `threading.Lock` (code that relies on it passes here, and fails with two processes), but also the pid, `fcntl.lockf`, and raw file descriptors, which a dead worker doesn't close. Code that tells workers apart by pid, or locks with `lockf`, looks broken here.
 - **Each async worker has an event loop of its own**, as if in a process of its own. Code that is right only because everything runs in one loop looks broken here, such as a check and a write to a variable without an `await` in between. An `asyncio.Lock` or a connection pool that workers share is refused.
 - **Threads that your code starts aren't stopped**, so a race among them stays hidden. If such a thread calls `work`, it counts for the delivery that started it, unless `work` was in a global: then it may count for another.
-- **A death is an exception** that `except Exception` doesn't catch. `finally` still runs, which it doesn't after a `kill -9`. So a lease that is freed in `finally` looks better here than it is.
+- **A death is an exception**, unless you pass `processes=True`, that `except Exception` doesn't catch. `finally` still runs, which it doesn't after a `kill -9`. So a lease that is freed in `finally` looks better here than it is.
 - **Debuggers and coverage** use the same hook of Python. Lines that run in the workers don't count as covered.
 - **macOS, Windows and ARM** can't run the proved programs. There, plain Python models of the same rules are the judge. They agree with the proved ones on 20,000 random histories for each core, and aren't proved. `vow_check.proved()` says which one you have.

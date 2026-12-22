@@ -46,6 +46,8 @@ For money, bookings and jobs, a formally proved program is the judge:
 
 It needs no Rattle, no compiler and no changes to your code. The proved programs come along and run on x86-64 Linux. On macOS, Windows and ARM, plain Python models of the same rules are the judge. Those are tested against the proved programs, and not proved themselves.
 
+Workers are threads by default. With `processes=True`, in `check_handler` and `check_rule`, they are [real processes](https://github.com/NotFully/vow/blob/main/docs/CHECK.md#real-processes) that die by `kill -9` (not on Windows, which has no `fork`).
+
 It goes through the places to stop one after the other, and tries more at random. "Nothing found" is a good sign and not a proof: the judge is proved, your code isn't. `check_handler` and `check_rule` have no proved judge. There it is a calm run of your own code, or your rule.
 
 [The guide](https://github.com/NotFully/vow/blob/main/docs/CHECK.md) · [How the proofs work](https://github.com/NotFully/vow) · Apache-2.0. Unofficial, and not affiliated with Anthropic.

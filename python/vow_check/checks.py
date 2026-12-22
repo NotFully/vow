@@ -10,7 +10,7 @@ import re
 import time
 
 from .book import Book, proved, settle
-from .explore import Crash, Explorer, Hung, World, where_from
+from .explore import Crash, Explorer, Hung, SharedWorld, World, where_from
 from .models import MODELS
 
 Message = collections.namedtuple("Message", "id delivery")
@@ -78,9 +78,9 @@ def plans(tried):
 class _Run:
     """One run of somebody's code: what the core has been told, and where the two part."""
 
-    def __init__(self, book, seed, make, watched, workers):
+    def __init__(self, book, seed, make, watched, workers, processes):
         self.seed, self.book, self.books = seed, book, [book] if book else []
-        self.world, self.broken, self.acts, self.crashes, self.worked = World(), None, 0, 0, False
+        self.world, self.broken, self.acts, self.crashes, self.worked = new_world(processes), None, 0, 0, False
         self.completed, self.errors, self.error, self.returns, self.returned = 0, 0, None, 0, 0
         self.plan, self.reached = seed if isinstance(seed, Plan) else None, False
         self.explorer = Explorer(self.plan.story if self.plan else seed, self.world, watched, workers)
@@ -101,26 +101,32 @@ class _Run:
             self.world._close()
 
 
-def explore(new_book, make, drive, runs, seconds, seed, watch, workers, act="called `work`", judge=None):
+def new_world(processes):
+    return SharedWorld() if processes else World()
+
+
+def explore(new_book, make, drive, runs, seconds, seed, watch, workers, act="called `work`", judge=None, processes=False):
     __tracebackhide__ = True  # pytest shows the story, and not our code
     if runs < 1 or workers < 1:
         raise ValueError("`runs` and `workers` are whole numbers from 1")
+    if processes and not hasattr(os, "fork"):
+        raise RuntimeError("`processes=True` needs `fork`, which Windows doesn't have")
     gc.collect()
     gc.freeze()  # so that collecting what each dead worker leaves takes no time
     try:
-        return _explore_all(new_book, make, drive, runs, seconds, seed, where_from(watch), workers, act, judge)
+        return _explore_all(new_book, make, drive, runs, seconds, seed, where_from(watch), workers, act, judge, processes)
     finally:
         gc.unfreeze()
 
 
-def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, act, judge):
+def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, act, judge, processes):
     __tracebackhide__ = True  # pytest shows the story, and not our code
     began = time.monotonic()
     done, worst, first, until, stuck, tried = [], None, None, None, [], []
 
     def same_again(number):
         """Whether the seed shows a bug a second time. It may not, if it was a matter of milliseconds."""
-        run = _Run(new_book(), number, make, watched, workers)
+        run = _Run(new_book(), number, make, watched, workers, processes)
         try:
             drive(run)
         except Hung:
@@ -137,7 +143,7 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
         now = time.monotonic()
         if (done or stuck) and (now - began > seconds or until and now > until):
             break
-        run = _Run(new_book(), number, make, watched, workers)
+        run = _Run(new_book(), number, make, watched, workers, processes)
         if run.plan:
             tried[:] = [run]
         hung = False
@@ -145,7 +151,7 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
             drive(run)
         except Hung as error:
             hung = True
-            if run.crashes:  # the dead one may have kept a lock of this process, so this run says nothing
+            if run.crashes and not processes:  # the dead one may have kept a lock of this process, so this run says nothing
                 stuck.append(*error.args)
                 continue
             run.broken = run.broken or f"A worker never came to an end, or said nothing for 30 seconds, at {_place(*error.args)}"
@@ -375,7 +381,7 @@ NOTHING = _Nothing()
 
 def dies(run, worker):
     run.crashes += 1
-    run.explorer.note(worker, "dies")
+    run.explorer.note(worker, "is killed" if run.explorer.processes else "dies")
 
 
 def _mortal(run, worker):
@@ -479,7 +485,7 @@ def asked(explorer, function):
     """What the user's function answers, and the error it ended with. It has a thread of its own, since it may wait for
     a lock that a dead worker kept."""
     answers, errors = [None], [None]
-    worker = explorer.start(lambda _worker: then(function(), answers.append), traced=False)
+    worker = explorer.start(lambda _worker: function(), answers.append, traced=False)
     explorer.count -= 1  # it isn't one of the workers of the story
     worker.on_error = errors.append
     explorer.finish()
@@ -500,9 +506,9 @@ def named(action):
     return getattr(action, "__name__", "an action").replace("<lambda>", "a lambda")
 
 
-def begin(run, action):
+def begin(run, action, finished=None):
     """A new worker, whose death and errors are noted."""
-    worker = run.explorer.start(action)
+    worker = run.explorer.start(action, finished)
 
     def on_error(error):
         if not isinstance(error, (WorkFailed, Silence)):  # what the checker made fail isn't your code's
@@ -538,11 +544,10 @@ def then(result, action):
     if inspect.iscoroutine(result):
 
         async def wait():
-            action(await result)
+            return action(await result)
 
         return wait()
-    action(result)
-    return None
+    return action(result)
 
 
 def check_limit(make, limit, *, runs=2000, seconds=10, seed=None, watch=None, workers=3):
