@@ -1,14 +1,17 @@
 """The wire between the code under test and its database or service. The checker cuts it: before a request arrives, or
 after it was carried out, when only the answer is missing. The code gets the same error for both."""
+import collections
 import functools
 import os
 import random
 import re
+import select
 import socket
 import threading
 
 CUTS = ("unanswered", "unsent")
 CHUNK = 65536
+QUIET = 0.002  # a client that sends nothing for so long has finished its request
 
 
 class Address(str):
@@ -28,19 +31,20 @@ class Cutter:
 
     def __init__(self):
         self.lock, self.proxies = threading.Lock(), []
-        self.random, self.tell = random.Random(0), lambda text: None
+        self.seed, self.seen, self.tell = 0, collections.Counter(), lambda text: None
         self.active, self.chance, self.target = False, 0, None
         self.requests = self.count = self.cuts = 0
 
     def by_chance(self):
-        self.active, self.chance, self.target = True, self.random.choice([0, 0.05, 0.25]), None
+        self.active, self.chance, self.target = True, random.Random(f"{self.seed}").choice([0, 0.05, 0.25]), None
 
     def at(self, number, what):
         """Cuts this request, counted from now, and no other."""
         self.active, self.target, self.count = True, (number, what), 0
 
-    def decide(self):
-        """What happens to the request that has just begun."""
+    def decide(self, request):
+        """What happens to the request that has just begun. Chance goes by its text and by how often that came before,
+        and not by the number of all requests: clients that send a few at once make it one or two, as time will have it."""
         with self.lock:
             self.requests += 1
             if not self.active:
@@ -48,7 +52,10 @@ class Cutter:
             self.count += 1
             if self.target:
                 return self.target[1] if self.count == self.target[0] else None
-            return self.random.choice(CUTS) if self.random.random() < self.chance else None
+            text = re.sub(r"\d+", "", request)  # clients count their statements
+            self.seen[text] += 1
+            r = random.Random(f"{self.seed} {text} {self.seen[text]}")
+            return r.choice(CUTS) if r.random() < self.chance else None
 
     def cut(self, address, fate, request):
         with self.lock:
@@ -126,6 +133,8 @@ class _Link:
                 if not data:
                     target.shutdown(socket.SHUT_WR)
                     return
+                if source is self.client and not self.asked:
+                    data += self._rest()
                 if cuts(data):
                     self.proxy.cutter.cut(self.proxy.address, self.fate, self.request)
                     break
@@ -134,10 +143,22 @@ class _Link:
             pass
         _shut(self.client, self.server)
 
+    def _rest(self):
+        """What the client sends right after. Were the first part answered before the next one came, they would count as
+        two requests, and otherwise as one, so that a seed would not mean the same run every time."""
+        rest = b""
+        while len(rest) < CHUNK and select.select([self.client], [], [], QUIET)[0]:
+            more = self.client.recv(CHUNK)
+            if not more:
+                break  # the next `recv` says so again
+            rest += more
+        return rest
+
     def _ask(self, data):
         """A request is all that comes until the next answer."""
         if not self.asked:
-            self.request, self.fate, self.asked = _words(data), self.proxy.cutter.decide(), True
+            self.request = _words(data)
+            self.fate, self.asked = self.proxy.cutter.decide(self.request), True
         return self.fate == "unsent"
 
     def _answer(self, _data):

@@ -6,6 +6,8 @@ VOW_POSTGRES=postgres:secret@localhost:5432/postgres and VOW_REDIS=localhost:637
 """
 import ast
 import functools
+import http.client
+import http.server
 import os
 import re
 import socket
@@ -23,9 +25,11 @@ ME = [sys.modules[__name__]]
 SECONDS = 4
 POSTGRES, REDIS = os.environ.get("VOW_POSTGRES"), os.environ.get("VOW_REDIS")
 if POSTGRES:
+    import asyncpg
     import psycopg
 if REDIS:
     import redis
+    import redis.asyncio
 
 
 class Till(socketserver.StreamRequestHandler):
@@ -50,6 +54,34 @@ class Till(socketserver.StreamRequestHandler):
                     self.server.keys.update(rest[1:])
                 answer = self.server.sums
             self.wfile.write(f"{answer}\n".encode())
+
+
+class Shop(http.server.BaseHTTPRequestHandler):
+    """The same over HTTP: `POST /pay` adds 5, and only once for each `Idempotency-Key`."""
+
+    protocol_version = "HTTP/1.1"
+    disable_nagle_algorithm = True
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:
+            pass
+
+    def do_POST(self):
+        self.rfile.read(int(self.headers["Content-Length"]))
+        key = self.headers.get("Idempotency-Key")
+        with self.server.lock:
+            if key is None or key not in self.server.keys:
+                self.server.sums += 5
+                self.server.keys.add(key)
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
+    def log_message(self, *_arguments):
+        pass
 
 
 def ask(address, line):
@@ -94,6 +126,27 @@ def adds_with_a_key(world):
         three_times(lambda: ask(address, f"add 5 {message.id}"))
 
     return paid, lambda: ask(address, "sum")  # nothing is cut here
+
+
+def pays_over_http(world, through=True, key=False):
+    SHOP.sums, SHOP.keys = 0, set()
+    direct = "127.0.0.1:%d" % SHOP.server_address[1]
+    address = world.proxy(direct) if through else direct
+
+    def post(message):
+        connection = http.client.HTTPConnection(address, timeout=20)
+        try:
+            for _ in range(2):  # over one connection, as a pool does
+                name = {"Idempotency-Key": message.id} if key else {}
+                connection.request("POST", "/pay", b'{"amount": 5}', {"Content-Type": "application/json", **name})
+                answer = connection.getresponse()
+                assert answer.read() == b"ok" and answer.status == 200
+                if not key:
+                    break
+        finally:
+            connection.close()
+
+    return lambda message: three_times(lambda: post(message)), lambda: SHOP.sums
 
 
 def goes_around_the_proxy(world):
@@ -152,6 +205,33 @@ def commits_with_an_inbox(world):
     return paid, balance
 
 
+def commits_async(world, through=True, inbox=False):
+    _, balance = postgres(world, through=False)
+    who, _, rest = POSTGRES.rpartition("@")
+    address, _, name = rest.partition("/")
+    url = f"postgresql://{who}@{world.proxy(address) if through else address}/{name}"
+
+    async def once(message):
+        db = await asyncpg.connect(url, ssl=False)
+        try:
+            async with db.transaction():
+                new = "INSERT INTO inbox VALUES ($1) ON CONFLICT DO NOTHING"
+                if not inbox or await db.execute(new, message.id) == "INSERT 0 1":
+                    await db.execute("UPDATE account SET balance = balance + 5")
+        finally:
+            db.terminate()
+
+    async def paid(message):
+        for left in (2, 1, 0):
+            try:
+                return await once(message)
+            except (OSError, asyncpg.PostgresConnectionError, asyncpg.InterfaceError):
+                if not left:
+                    raise
+
+    return paid, balance
+
+
 def emptied_redis(world, through=True):
     def client(address):
         host, port = address.split(":")
@@ -190,18 +270,47 @@ def counts_in_a_script(world):
     return paid, sums
 
 
+def counts_async(world, through=True, script=False):
+    _, sums = emptied_redis(world, through=False)
+    host, port = (world.proxy(REDIS) if through else REDIS).split(":")
+
+    async def paid(message):
+        async with redis.asyncio.Redis(host=host, port=int(port)) as client:
+            if script:
+                await client.eval(ONCE, 2, "seen", "sum", message.id)
+            else:
+                await client.incrby("sum", 5)
+
+    return paid, sums
+
+
 requests = functools.partial(check_handler, repeats=False, crashes=False)
 real = {"processes": True}
 CALM = "no calm run gives"
 # Each of the first kind is fine as long as no connection is cut.
-WRONG = [("a payment sent again", requests, adds_again)]
-RIGHT = [("a payment with a key", check_handler, adds_with_a_key)]
+WRONG = [("a payment sent again", requests, adds_again), ("HTTP: a payment sent again", requests, pays_over_http)]
+RIGHT = [
+    ("a payment with a key", check_handler, adds_with_a_key),
+    ("HTTP: a payment with a key", check_handler, functools.partial(pays_over_http, key=True)),
+]
 if POSTGRES:
-    WRONG += [("Postgres: a transaction done again", requests, commits_again)]
-    RIGHT += [("Postgres: an inbox", check_handler, commits_with_an_inbox)]
+    WRONG += [
+        ("Postgres: a transaction done again", requests, commits_again),
+        ("asyncpg: a transaction done again", requests, commits_async),
+    ]
+    RIGHT += [
+        ("Postgres: an inbox", check_handler, commits_with_an_inbox),
+        ("asyncpg: an inbox", check_handler, functools.partial(commits_async, inbox=True)),
+    ]
 if REDIS:
-    WRONG += [("Redis: a client that asks again", requests, counts_in_redis)]
-    RIGHT += [("Redis: a script that knows the message", check_handler, counts_in_a_script)]
+    WRONG += [
+        ("Redis: a client that asks again", requests, counts_in_redis),
+        ("redis.asyncio: a client that asks again", requests, counts_async),
+    ]
+    RIGHT += [
+        ("Redis: a script that knows the message", check_handler, counts_in_a_script),
+        ("redis.asyncio: a script that knows the message", check_handler, functools.partial(counts_async, script=True)),
+    ]
 if hasattr(os, "fork"):
     WRONG += [(f"processes: {name}", functools.partial(check, **real), make) for name, check, make in WRONG]
     RIGHT += [(f"processes: {name}", functools.partial(check, **real), make) for name, check, make in RIGHT]
@@ -253,5 +362,8 @@ if __name__ == "__main__":
     server = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Till)
     server.daemon_threads, server.lock, server.sums, server.keys = True, threading.Lock(), 0, set()
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    SHOP = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Shop)
+    SHOP.lock, SHOP.sums, SHOP.keys = threading.Lock(), 0, set()
+    threading.Thread(target=SHOP.serve_forever, daemon=True).start()
     TILL = "127.0.0.1:%d" % server.server_address[1]
     main()
