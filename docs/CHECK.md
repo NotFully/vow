@@ -8,7 +8,7 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
@@ -154,6 +154,63 @@ This fails, although `count` never tries again: **redis-py does it by itself** w
 - `crashes=False` doesn't turn it off. Leave the proxy out for that.
 - With `repeats=False`, a request that ended with an error may have been carried out or not. Both are fine, but not half of it, and not twice.
 - `report.cuts` says how many connections were cut. If nothing went through the proxy, the check says so and fails.
+
+## Celery and SQS
+
+You don't need a broker or an AWS account for this. What a queue does to your code is bring a message twice, late, or to two workers at once, and the checker does that itself.
+
+### Celery
+
+```python
+from vow_check import check_handler
+from shop.tasks import order
+
+def test_an_order_is_saved_once():
+    def make(world):
+        path = str(world.folder / "shop.db")
+        set_up(path)
+
+        def handle(message):
+            order.apply((path, "tea"), task_id=message.id, throw=True)
+
+        return handle, lambda: orders(path)
+
+    check_handler(make)
+```
+
+`apply` runs the task right here, and `throw=True` lets its error out, so that the checker sees it. `task_id=message.id` matters: a task that comes again keeps its id, so `self.request.id` is what your code can remember it by.
+
+- **By default Celery forgets a task as soon as a worker takes it**, so if that worker dies, the task is lost. For a task to come again, as it does here, set `acks_late=True`, and also `reject_on_worker_lost=True` for the case when a process of the pool is killed.
+- **A task that raised an error doesn't come again by itself**, even with `acks_late`. For that you need `autoretry_for` or `self.retry`. Here it always comes again, so the checker won't notice if you forgot them.
+- With `throw=True` a retry comes out as an error too. The checker then brings the task again hours later, with the same id and with `self.request.retries` at 0. If your code relies on that number, use `apply(..., throw=False)` and return `not result.failed()`: then Celery does all the retries at once.
+- `delay` and `apply_async` inside a task still go to your broker. In a test, set `task_always_eager`, or replace them.
+
+### SQS
+
+An SQS consumer is a function that takes a dict, so give it one. This Lambda function gets two messages at a time and reports the ones that failed:
+
+```python
+def make(world):
+    path = str(world.folder / "shop.db")
+    set_up(path)
+
+    def handle(message):
+        records = [{"messageId": f"{message.id}-{n}", "receiptHandle": f"{message.delivery}-{n}", "body": f"item {n}"}
+                   for n in (1, 2)]
+        return not on_sqs({"Records": records}, None)["batchItemFailures"]
+
+    return handle, lambda: orders(path)
+
+check_handler(make)
+```
+
+- **`False` means that the messages come again.** Here both do, even if only one failed. SQS may do that too.
+- Without `ReportBatchItemFailures`, let the error out and return nothing.
+- If you poll the queue yourself, call the code that handles one message, and leave `delete_message` out: a handler that returns has dealt with its message. The checker still tries what SQS can do: bring a message again after you deleted it, or while you are still working on it because the visibility timeout ran out.
+- `messageId` stays the same when SQS brings a message again. If the sender sent it twice, the two have different ids, so remember something of your own instead, such as the order number.
+- A FIFO queue drops a message that was sent twice only within 5 minutes, and it still brings a message again if it wasn't deleted in time.
+
+For an effect outside your storage, such as an email, use [`check_job`](#what-must-not-happen-twice) with the same `handle`.
 
 ## What must not happen twice
 

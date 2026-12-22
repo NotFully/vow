@@ -22,14 +22,15 @@ jobs:
         ports: ["6379:6379"]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Cut connections to a real Postgres and Redis
+      - name: Cut connections to a real Postgres and Redis, and the recipe for Celery
         env:
           VOW_POSTGRES: postgres:secret@localhost:5432/postgres
           VOW_REDIS: localhost:6379
         run: |
           python3 -m venv "$RUNNER_TEMP/clients"
-          "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" asyncpg==0.32.0 redis==8.2.1
+          "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" asyncpg==0.32.0 redis==8.2.1 celery==5.7.0
           "$RUNNER_TEMP/clients/bin/python" -W error tests/test_wire.py -v
+          "$RUNNER_TEMP/clients/bin/python" tests/test_recipes.py
   prove:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

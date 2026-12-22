@@ -14,6 +14,7 @@ python3 tests/test_hosts.py "$@"
 python3 tests/test_check.py
 python3 tests/test_wire.py
 python3 tests/test_log.py
+python3 tests/test_recipes.py
 if [ "${1:-}" = --full ]; then
   python3 tests/test_mutants.py
 fi
