@@ -47,6 +47,18 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
+SQLite hält das Journal auf einem Rechner und sperrt die ganze Datei. Für Worker auf mehreren Rechnern führt [`vow_postgres.py`](../python/vow_postgres.py) dasselbe Journal in Postgres, mit psycopg 3, und sperrt immer nur einen Prozess:
+
+```python
+import psycopg
+from vow_postgres import PostgresJournal
+
+db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
+jobs = PostgresJournal(db, Core("job"), redo=False)
+```
+
+Geht die Verbindung verloren, weiß niemand, ob der letzte Aufruf gespeichert wurde. Fang den Fehler also ab, öffne ein neues Journal und starte den Host von vorn, wie nach einem Absturz. Ein Postgres mit `synchronous_commit = off` wird abgelehnt, weil es eine Entscheidung vergessen kann, wenn das Geld schon weg ist. Dasselbe kann passieren, wenn eine asynchrone Replik übernimmt.
+
 Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung, eine Bestellung, ein Abonnement, eine Freigabe und einen Agenten.
 
 ```python

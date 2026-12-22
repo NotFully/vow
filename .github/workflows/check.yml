@@ -34,6 +34,14 @@ jobs:
   prove:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_INITDB_ARGS: "-c fsync=off"
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
@@ -43,6 +51,13 @@ jobs:
       - run: test -d toolchain || tools/setup.sh
       - run: tools/setup.sh --check
       - run: ./check.sh --full
+      - name: The example hosts, with their journal in Postgres
+        env:
+          VOW_POSTGRES: postgres:secret@localhost:5432/postgres
+        run: |
+          python3 -m venv "$RUNNER_TEMP/postgres"
+          "$RUNNER_TEMP/postgres/bin/pip" -q install "psycopg[binary]==3.3.10"
+          "$RUNNER_TEMP/postgres/bin/python" tests/test_hosts.py
       - name: The template proves, and a copy of an example
         run: |
           tools/new.sh copied job

@@ -47,6 +47,18 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
+SQLite guarda el diario en una sola máquina y bloquea el archivo entero. Si los workers están en varias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) guarda el mismo diario en Postgres, con psycopg 3, y bloquea un solo proceso a la vez:
+
+```python
+import psycopg
+from vow_postgres import PostgresJournal
+
+db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
+jobs = PostgresJournal(db, Core("job"), redo=False)
+```
+
+Si se pierde la conexión, nadie sabe si la última llamada quedó guardada. Por eso, captura el error, abre un diario nuevo y vuelve a empezar el host desde el principio, como después de una caída. Un Postgres con `synchronous_commit = off` se rechaza, porque puede olvidar una decisión cuando el dinero ya ha salido. Lo mismo puede pasar cuando una réplica asíncrona toma el relevo.
+
 Este es el host completo de una tarea, tomado de [`example_host.py`](../python/example_host.py). Junto a él están los de un reembolso, un pedido, una suscripción, una aprobación y un agente.
 
 ```python

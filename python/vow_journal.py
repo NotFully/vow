@@ -2,7 +2,8 @@
 
 `tell` stores a command, asks the core and stores its decision in one transaction, which locks out every other
 writer. So two workers never get the same decision, and a crash never loses one. SQLite has one lock for the
-whole file, so a slow core holds up every process, until `timeout` seconds have passed.
+whole file, so a slow core holds up every process, until `timeout` seconds have passed. `vow_postgres.py` has the same
+journal in Postgres, which locks only one process at a time.
 """
 import collections
 import sqlite3
@@ -43,19 +44,31 @@ class Journal:
             if old or "vow_commands" in tables:
                 # An older journal would look empty, and everything in it would be done again.
                 raise ValueError("another version of this journal wrote this file")
-            self.db.execute("CREATE TABLE vow_version (version INTEGER NOT NULL)")
-            self.db.execute("INSERT INTO vow_version VALUES (?)", (self.VERSION,))
-            self.db.execute("CREATE TABLE vow_processes (core TEXT, name TEXT, start TEXT NOT NULL, PRIMARY KEY (core, name))")
-            self.db.execute(
-                "CREATE TABLE vow_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, core TEXT NOT NULL,"
-                " process TEXT NOT NULL, source TEXT, command TEXT NOT NULL, effect TEXT NOT NULL, key TEXT NOT NULL UNIQUE,"
-                " outcome TEXT NOT NULL, at REAL NOT NULL, UNIQUE (core, process, source))"
-            )
-            self.db.execute("CREATE INDEX vow_by_process ON vow_commands (core, process, id)")
-            self.db.execute("CREATE INDEX vow_by_outcome ON vow_commands (core, outcome, process)")
-        (version,) = self.db.execute("SELECT version FROM vow_version").fetchone()
+            self._create("INTEGER PRIMARY KEY AUTOINCREMENT")
+        self._check_version()
+
+    def _create(self, number):
+        self._run("CREATE TABLE vow_version (version INTEGER NOT NULL)")
+        self._run("INSERT INTO vow_version VALUES (?)", (self.VERSION,))
+        self._run("CREATE TABLE vow_processes (core TEXT, name TEXT, start TEXT NOT NULL, PRIMARY KEY (core, name))")
+        self._run(
+            f"CREATE TABLE vow_commands (id {number}, core TEXT NOT NULL,"
+            " process TEXT NOT NULL, source TEXT, command TEXT NOT NULL, effect TEXT NOT NULL, key TEXT NOT NULL UNIQUE,"
+            " outcome TEXT NOT NULL, at DOUBLE PRECISION NOT NULL, UNIQUE (core, process, source))"
+        )
+        self._run("CREATE INDEX vow_by_process ON vow_commands (core, process, id)")
+        self._run("CREATE INDEX vow_by_outcome ON vow_commands (core, outcome, process)")
+
+    def _check_version(self):
+        (version,) = self._run("SELECT version FROM vow_version").fetchone()
         if version != self.VERSION:
-            raise ValueError(f"version {version} of this journal wrote this file, and this is version {self.VERSION}")
+            raise ValueError(f"version {version} of this journal wrote this, and this is version {self.VERSION}")
+
+    def _run(self, query, values=()):
+        return self.db.execute(query, values)
+
+    def _lock(self, process):
+        """The transaction has locked the whole file already."""
 
     def _in_transaction(self, action):
         try:
@@ -97,7 +110,7 @@ class Journal:
     def _tell(self, process, start, command, source, overtakes):
         me = (self.core.name, process)
         start = self._started(process, start)
-        seen = self.db.execute(
+        seen = self._run(
             "SELECT command, effect, key FROM vow_commands WHERE core = ? AND process = ? AND source = ?", (*me, source)
         ).fetchone()
         if seen and seen[0] != command:
@@ -105,15 +118,15 @@ class Journal:
         effect = _effect(seen[1]) if seen else self._decide(process, start, command)
         if overtakes and effect[0] == overtakes and not seen:
             change = "UPDATE vow_commands SET outcome = ? WHERE core = ? AND process = ? AND outcome = ?"
-            self.db.execute(change, ("called off", *me, "open"))
-            self.db.execute(change, ("overtaken", *me, "begun"))
+            self._run(change, ("called off", *me, "open"))
+            self._run(change, ("overtaken", *me, "begun"))
         elif self.redo and self.undone(process):
             raise Unfinished(process)
         if seen:
             return Decision(seen[2], process, effect, False)
         key = uuid.uuid4().hex
         outcome = "open" if self.performs is None or effect[0] in self.performs else "answer"
-        self.db.execute(
+        self._run(
             "INSERT INTO vow_commands (core, process, source, command, effect, key, outcome, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             (*me, source, command, " ".join(map(str, effect)), key, outcome, self.clock()),
         )
@@ -121,17 +134,18 @@ class Journal:
 
     def start(self, process, start):
         """Starts a process, unless it has started, and says how it did."""
-        self.db.execute("INSERT OR IGNORE INTO vow_processes VALUES (?, ?, ?)", (self.core.name, process, start))
+        self._run("INSERT INTO vow_processes VALUES (?, ?, ?) ON CONFLICT DO NOTHING", (self.core.name, process, start))
         return self.started(process)
 
     def started(self, process):
         """How this process started, or None if it hasn't."""
-        row = self.db.execute("SELECT start FROM vow_processes WHERE core = ? AND name = ?", (self.core.name, process)).fetchone()
+        row = self._run("SELECT start FROM vow_processes WHERE core = ? AND name = ?", (self.core.name, process)).fetchone()
         return row and row[0]
 
     def _started(self, process, start):
         if start is not None:
-            self.db.execute("INSERT OR IGNORE INTO vow_processes VALUES (?, ?, ?)", (self.core.name, process, start))
+            self._run("INSERT INTO vow_processes VALUES (?, ?, ?) ON CONFLICT DO NOTHING", (self.core.name, process, start))
+        self._lock(process)
         known = self.started(process)
         if known is None:
             raise ValueError(f"{process} hasn't started")
@@ -140,7 +154,7 @@ class Journal:
         return known
 
     def _decide(self, process, start, command):
-        rows = self.db.execute(
+        rows = self._run(
             "SELECT command, effect FROM vow_commands WHERE core = ? AND process = ? ORDER BY id", (self.core.name, process)
         ).fetchall()
         *before, effect = self.core.decide_many([(start, [old for old, _ in rows] + [command])])[0]
@@ -157,7 +171,7 @@ class Journal:
 
         It is no if the effect was called off or is done, and, without `redo`, if anybody has begun it before.
         """
-        change = self.db.execute(
+        change = self._run(
             "UPDATE vow_commands SET outcome = 'begun' WHERE key = ? AND outcome IN ('open', ?)",
             (decision.key, "begun" if self.redo else "open"),
         )
@@ -165,9 +179,9 @@ class Journal:
 
     def finish(self, decision, outcome="done"):
         """Notes that the effect was performed, or how else it ended. What was overtaken stays so for a person to see."""
-        self.db.execute(
-            "UPDATE vow_commands SET outcome = CASE WHEN outcome LIKE 'overtaken%' THEN 'overtaken, ' || ?1 ELSE ?1 END WHERE key = ?2",
-            (outcome, decision.key),
+        self._run(
+            "UPDATE vow_commands SET outcome = CASE WHEN outcome LIKE 'overtaken%' THEN 'overtaken, ' || ? ELSE ? END WHERE key = ?",
+            (outcome, outcome, decision.key),
         )
 
     def undone(self, process=None):
@@ -187,12 +201,12 @@ class Journal:
         mine, values = "core = ?", (self.core.name,)
         if process is not None:
             mine, values = "core = ? AND process = ?", (self.core.name, process)
-        rows = self.db.execute(f"SELECT key, process, effect FROM vow_commands WHERE {mine} AND {condition} ORDER BY id", values)
+        rows = self._run(f"SELECT key, process, effect FROM vow_commands WHERE {mine} AND {condition} ORDER BY id", values)
         return [Decision(key, name, _effect(text), False) for key, name, text in rows.fetchall()]
 
     def age(self, process, effect):
         """How many seconds ago the core last decided on this effect. It is only as good as the clock."""
-        (at,) = self.db.execute(
+        (at,) = self._run(
             "SELECT max(at) FROM vow_commands WHERE core = ? AND process = ? AND effect = ?",
             (self.core.name, process, " ".join(map(str, effect))),
         ).fetchone()
