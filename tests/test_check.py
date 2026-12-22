@@ -889,6 +889,41 @@ def sleepers():
     print(f"[ok] fine: a handler that naps, {report.runs} runs, {report.crashes} crashes", flush=True)
 
 
+def counts_for_long(world):
+    done = set()
+
+    def handle(message):
+        total = 0
+        for row in range(1500):
+            total += row
+        done.add((message.id, total))
+
+    return handle, lambda: sorted(done)
+
+
+def long_loops():
+    """Code that comes to thousands of lines isn't taken for code that never ends."""
+    report = check_handler(counts_for_long, watch=ME, runs=40, seconds=60)
+    print(f"[ok] fine: a handler with a long loop, {report.runs} runs, {report.crashes} crashes", flush=True)
+
+
+def kept_by_the_dead(world):
+    done, lock = set(), threading.Lock()
+
+    def handle(message):
+        lock.acquire()
+        done.add(message.id)
+        lock.release()
+
+    return handle, lambda: sorted(done)
+
+
+def locks_of_the_dead():
+    """Somebody who waits for the lock of a dead worker spoils one run, and not those after it, as in Python 3.11."""
+    report = check_handler(kept_by_the_dead, watch=ME, runs=20, seconds=60)
+    print(f"[ok] fine: a lock that a dead worker keeps, {report.runs} runs, {report.crashes} crashes", flush=True)
+
+
 def misuse():
     """What the checker can't check, it has to say so soon, and not call the code broken."""
     def loops(world):
@@ -929,7 +964,7 @@ def misuse():
         raise AssertionError(f"not refused: {expected}, {report}")
     before = set(threading.enumerate())
     try:
-        check_handler(never_ends, watch=ME, seconds=SECONDS)
+        check_handler(never_ends, watch=ME, crashes=False, seconds=SECONDS)
         raise SystemExit("a loop without an end wasn't found")
     except Broken as error:
         assert "never came to an end" in str(error), error
@@ -1009,6 +1044,8 @@ def main():
     if chosen != "right":
         tells_what_it_missed()
         sleepers()
+        long_loops()
+        locks_of_the_dead()
         misuse()  # its workers wait for good
 
 
