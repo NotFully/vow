@@ -23,7 +23,7 @@ Tú demuestras que un solo paso cumple la promesa. La biblioteca demuestra que l
 > [!WARNING]
 > Esto es un experimento. Rattle es una versión preliminar de investigación, sin mantenimiento ni auditoría. No le confíes dinero real.
 
-**Contenido:** [Por qué](#por-qué) · [Cómo funciona](#cómo-funciona) · [Inicio rápido](#inicio-rápido) · [Comprueba tu propio código](#comprueba-tu-propio-código) · [Para qué sirve](#para-qué-sirve) · [Tu primer proceso](#tu-primer-proceso) · [Promesas](#promesas) · [Ejemplos](#ejemplos) · [Usarlo desde tu servicio](#usarlo-desde-tu-servicio) · [Qué no está demostrado](#qué-no-está-demostrado) · [Preguntas frecuentes](#preguntas-frecuentes) · [Estructura](#estructura)
+**Contenido:** [Por qué](#por-qué) · [Cómo funciona](#cómo-funciona) · [Inicio rápido](#inicio-rápido) · [Comprueba tu propio código](#comprueba-tu-propio-código) · [Para qué sirve](#para-qué-sirve) · [Tu primer proceso](#tu-primer-proceso) · [Promesas](#promesas) · [Ejemplos](#ejemplos) · [Usarlo desde tu servicio](#usarlo-desde-tu-servicio) · [Compilar con Bazel](#compilar-con-bazel) · [Qué no está demostrado](#qué-no-está-demostrado) · [Preguntas frecuentes](#preguntas-frecuentes) · [Estructura](#estructura)
 
 ## Por qué
 
@@ -92,6 +92,10 @@ The end is one that no calm run gives.
 ```
 
 `check_handler` compara tu código consigo mismo, así que no ve lo que está mal incluso en un día tranquilo. Cuando hay dinero o reservas en juego, el juez es un núcleo **demostrado**: `check_job` para lo que no debe hacerse dos veces, como un correo o una llamada al banco, `check_refund` para el dinero que se devuelve, `check_booking` para lo que solo puede tener un cliente a la vez y `check_limit` para lo que hay en cantidad limitada. `check_rule` acepta una regla tuya. `vow-check log events.jsonl` busca los mismos errores en un registro de lo que ya ocurrió, sea cual sea el lenguaje del servicio.
+
+Por defecto los workers son hilos. Con `processes=True`, en `check_handler` y `check_rule`, son [procesos reales](CHECK.md#real-processes) que mueren por `kill -9`, lo que también encuentra un archivo de bloqueo que nadie elimina y un `threading.Lock` que protege un solo proceso.
+
+`world.proxy("localhost:5432")` se coloca entre tu código y su base de datos y [corta la conexión](CHECK.md#cut-connections): antes de que llegue una petición, o después de que `COMMIT` se haya completado y antes de la respuesta. Funciona con Postgres, Redis y HTTP.
 
 Recorre uno tras otro los lugares donde parar y prueba más al azar. «No se encontró nada» es buena señal, pero no una demostración. En macOS, Windows y ARM juzgan modelos normales de las mismas reglas. El resto está en [la guía](CHECK.md) (en inglés).
 
@@ -321,6 +325,39 @@ Tu propio proceso funciona igual: compílalo y escribe `Core("promo").decide("co
 
 **El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido, una tarea y una aprobación.
 
+## Compilar con Bazel
+
+`vow` también es un módulo de Bazel, para las reglas propias de Rattle. Rattle no está en ningún registro, así que necesitas una copia de su repositorio en el commit que indica `tools/setup.sh`, `3237c1496`, con el compilador en `rattle/build/rattle`. El módulo de Bazel de Rattle es la carpeta `rattle/` de esa copia, no su raíz, así que esa es la ruta que debes indicar. Después:
+
+```sh
+bazel build //... --override_module=rattle=/path/to/rattle/rattle
+```
+
+Esto demuestra la biblioteca y todos los ejemplos, y falla donde falla una demostración, igual que `tools/build.py`. Los programas están en `bazel-bin/examples/`, y `bazel-bin/examples/coupon/coupon` responde igual que `bin/coupon`. Un proceso creado con `tools/new.sh` se compila como `//examples/promo`.
+
+En tu propio módulo, añade la dependencia de `vow` e indica dónde está Rattle, ya que solo tu módulo puede hacerlo:
+
+```python
+# MODULE.bazel
+bazel_dep(name = "vow", version = "0.1.1")
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
+```
+
+También sirve un `git_override` de Rattle en `3237c1496`, con `strip_prefix = "rattle"`, siempre que `--@rattle//bazel:rattle` apunte a un compilador, porque el compilador no está en git.
+
+```python
+# BUILD.bazel
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "promo",
+    deps = ["@vow//vow", "@rattle//library/std"],
+)
+```
+
+Tu compilación vuelve a comprobar las demostraciones de `vow`, igual que las de la biblioteca estándar de Rattle. Nada más cambia: `tools/setup.sh`, `tools/build.py` y `./check.sh` funcionan como antes, sin Bazel.
+
 ## Qué no está demostrado
 
 - **Que ocurra algo bueno.** Casi todas las promesas dicen lo que nunca ocurre. Un programa que lo rechazara todo cumpliría esas. En general solo `is` lo descarta, y vale lo que valga el paso de la especificación, así que léelo también.
@@ -360,6 +397,7 @@ Los ejemplos son pequeños a propósito. Las horas son las que indica el host. U
 | `python/`, `docs/` | El cliente, el diario y los hosts de ejemplo, y las reglas para el tuyo |
 | `tests/` | Historiales aleatorios frente a modelos sencillos, caídas y carreras, y errores introducidos a propósito |
 | `tools/` | El instalador, la herramienta de plantillas y una compilación sin Bazel |
+| `MODULE.bazel`, `BUILD.bazel` | La misma compilación [con Bazel](#compilar-con-bazel) |
 
 `./check.sh` lo demuestra y lo prueba todo. `./check.sh --full` además introduce errores, y cada uno tiene que ser rechazado.
 
