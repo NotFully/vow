@@ -47,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-O SQLite mantém o diário em uma só máquina e bloqueia o arquivo inteiro. Se os workers estão em várias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) mantém o mesmo diário no Postgres, com psycopg 3, e bloqueia só um processo por vez:
+O SQLite mantém o diário em uma só máquina e bloqueia o arquivo inteiro. Se os workers estão em várias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) mantém o mesmo diário no Postgres, com psycopg 3, e bloqueia só a tarefa ou o pedido em questão, enquanto os outros seguem:
 
 ```python
 import psycopg

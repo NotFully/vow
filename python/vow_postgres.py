@@ -1,6 +1,6 @@
 """Keeps the journal of vow_journal.py in Postgres, for workers on many machines. It needs psycopg 3.
 
-`tell` locks only its own process, so a slow core holds up nobody else.
+`tell` locks only the job or order at hand, so a slow core holds up nobody else.
 """
 import time
 

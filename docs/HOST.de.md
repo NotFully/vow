@@ -47,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite hält das Journal auf einem Rechner und sperrt die ganze Datei. Für Worker auf mehreren Rechnern führt [`vow_postgres.py`](../python/vow_postgres.py) dasselbe Journal in Postgres, mit psycopg 3, und sperrt immer nur einen Prozess:
+SQLite hält das Journal auf einem Rechner und sperrt die ganze Datei. Für Worker auf mehreren Rechnern führt [`vow_postgres.py`](../python/vow_postgres.py) dasselbe Journal in Postgres, mit psycopg 3, und sperrt nur den Auftrag oder die Bestellung, um die es gerade geht, alle anderen laufen weiter:
 
 ```python
 import psycopg

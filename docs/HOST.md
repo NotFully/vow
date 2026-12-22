@@ -26,7 +26,7 @@ jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message
 | Work that takes time and may be done again | Tell the core that the try has failed, and let it decide on another | `work` |
 | An action that can't be repeated, and that somebody may forbid until the last moment | Begin it once, and never again. Let a person look. | `act`, `guarded` |
 
-**No answer doesn't mean that it didn't happen.** A timeout or a cut connection may come after the money has left. Treat it like a crash, by the same row of the table. Only a clear no from the other side is a no.
+**No answer doesn't mean that it didn't happen.** A timeout or a cut connection may come after the money has left. Treat it like a crash, and follow the same row of the table. Only a clear no from the other side is a no.
 
 Never treat work like a short call. A job that kills its worker would start again and again as the same try, and its limit would mean nothing.
 
@@ -47,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite keeps the journal on one machine, and locks the whole file. For workers on many machines, [`vow_postgres.py`](../python/vow_postgres.py) keeps the same journal in Postgres, with psycopg 3, and locks only one process at a time:
+SQLite keeps the journal on one machine, and locks the whole file. For workers on many machines, [`vow_postgres.py`](../python/vow_postgres.py) keeps the same journal in Postgres, with psycopg 3, and locks only the job or order at hand, so the others go on:
 
 ```python
 import psycopg
