@@ -28,8 +28,18 @@ jobs:
           VOW_REDIS: localhost:6379
         run: |
           python3 -m venv "$RUNNER_TEMP/clients"
-          "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" redis==8.2.1
+          "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" asyncpg==0.32.0 redis==8.2.1
           "$RUNNER_TEMP/clients/bin/python" -W error tests/test_wire.py -v
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: python3 --version
+      - name: Threads, processes and cut connections with the plain models
+        run: |
+          python3 tests/test_check.py
+          python3 tests/test_wire.py -v
   prove:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

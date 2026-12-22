@@ -90,7 +90,7 @@ class _Run:
         self.explorer = Explorer(self.plan.story if self.plan else seed, self.world, watched, workers)
         self.random = self.explorer.random
         self.cutter = self.world._cutter
-        self.cutter.random, self.cutter.tell = random.Random(f"{seed} cuts"), self.explorer.cut
+        self.cutter.seed, self.cutter.tell = seed, self.explorer.cut
         try:
             self.code = make(self.world)
         except BaseException:

@@ -75,7 +75,7 @@ This finds two mistakes that threads hide:
 - **What `with` would have cleaned up**: a lock file, or a row that says "busy", often made by a library. After a `kill -9` it stays, and nobody gets in any more.
 - **What only one process can see**: a `threading.Lock`, or a set of what was done, when your service runs in several processes.
 
-It works for `check_handler` and `check_rule`, not on Windows, which has no `fork`, and is tested on Linux only. It takes about three times as long for each run.
+It works for `check_handler` and `check_rule`, not on Windows, which has no `fork`. It is tested on Linux and macOS. It takes about three times as long for each run.
 
 - Workers begin as copies (`fork`) of your test. **Open connections, pools and executors inside the handler**, and not in `make`, since copies can't share them.
 - **Storage has to be outside the memory**: a file, a database, a server. What a worker changes in a variable is gone when it ends, and `state()` doesn't see it.
@@ -148,7 +148,7 @@ This fails, although `count` never tries again: **redis-py does it by itself** w
 ### What to know
 
 - Call `world.proxy` in `make`, once for each service. It takes `"host:port"` and returns `"127.0.0.1:port"`, which also has a `host` and a `port`. Every check takes it, with threads and with `processes=True`.
-- It passes on plain bytes over TCP, so it works for HTTP and most else as well. With TLS, the client may complain that the name of the host is another one.
+- It passes on plain bytes over TCP, so it works for HTTP and most else as well, and for async clients. It is tested with psycopg, asyncpg, redis-py, `redis.asyncio` and `http.client`. With TLS, the client may complain that the name of the host is another one.
 - Only the messages are disturbed. While `make` and `state()` run, and when failed messages come again in the end, no connection is cut.
 - A request is whatever the client sends until the next answer. So logging in to Postgres counts as a few requests, and those connections are cut too.
 - `crashes=False` doesn't turn it off. Leave the proxy out for that.
