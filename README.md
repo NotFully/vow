@@ -324,10 +324,10 @@ Your own process works the same: build it, and write `Core("promo").decide("coup
 
 ## Building with Bazel
 
-`vow` is a Bazel module too, for Rattle's own rules. Rattle isn't in any registry, so you need a checkout of it at the commit that `tools/setup.sh` names, `3237c1496`, with the compiler in its `build/rattle`. Then:
+`vow` is a Bazel module too, for Rattle's own rules. Rattle isn't in any registry, so you need a checkout of it at the commit that `tools/setup.sh` names, `3237c1496`, with the compiler in its `rattle/build/rattle`. Rattle's Bazel module is the `rattle/` folder of that checkout, not its root, so that's the path to give. Then:
 
 ```sh
-bazel build //... --override_module=rattle=/path/to/rattle
+bazel build //... --override_module=rattle=/path/to/rattle/rattle
 ```
 
 This proves the library and every example, and fails where a proof does, just as `tools/build.py` does. The programs are in `bazel-bin/examples/`, and `bazel-bin/examples/coupon/coupon` answers as `bin/coupon` does. A process that `tools/new.sh` starts builds as `//examples/promo`.
@@ -338,8 +338,10 @@ In your own module, depend on `vow` and say where Rattle is, since only your mod
 # MODULE.bazel
 bazel_dep(name = "vow", version = "0.1.1")
 bazel_dep(name = "rattle")
-local_path_override(module_name = "rattle", path = "/path/to/rattle")
+local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
 ```
+
+A `git_override` of Rattle at `3237c1496` works too, with `strip_prefix = "rattle"`, as long as `--@rattle//bazel:rattle` points at a compiler, since the compiler isn't in git.
 
 ```python
 # BUILD.bazel

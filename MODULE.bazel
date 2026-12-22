@@ -9,10 +9,11 @@ module(
 # Overrides count only in the root module, so add these to your MODULE.bazel beside `bazel_dep(name = "vow", ...)`:
 #
 #     bazel_dep(name = "rattle")
-#     local_path_override(module_name = "rattle", path = "/path/to/rattle")
+#     local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
 #
-# The path is a checkout of https://github.com/anthropics/rattle at 3237c1496, the commit that tools/setup.sh names,
-# with its compiler in build/rattle, which its ./bootstrap.sh makes. A git_override of that commit works as well,
-# if you also point `--@rattle//bazel:rattle` at a compiler, since git doesn't have build/rattle.
-# To build this repository itself, pass `--override_module=rattle=/path/to/rattle`, or put it in user.bazelrc.
+# The path is the rattle/ folder of a checkout of https://github.com/anthropics/rattle at 3237c1496, the commit that
+# tools/setup.sh names: the Bazel module is in that folder, not the repository root. Its compiler goes in
+# rattle/build/rattle, which ./bootstrap.sh makes. A git_override of that commit works as well, with
+# strip_prefix = "rattle", if you also point `--@rattle//bazel:rattle` at a compiler, since git doesn't have build/rattle.
+# To build this repository itself, pass `--override_module=rattle=/path/to/rattle/rattle`, or put it in user.bazelrc.
 bazel_dep(name = "rattle")
