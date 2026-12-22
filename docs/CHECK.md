@@ -8,7 +8,7 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
@@ -75,13 +75,85 @@ This finds two mistakes that threads hide:
 - **What `with` would have cleaned up**: a lock file, or a row that says "busy", often made by a library. After a `kill -9` it stays, and nobody gets in any more.
 - **What only one process can see**: a `threading.Lock`, or a set of what was done, when your service runs in several processes.
 
-It works for `check_handler` and `check_rule`, on Linux and macOS, and takes about three times as long for each run.
+It works for `check_handler` and `check_rule`, not on Windows, which has no `fork`, and is tested on Linux only. It takes about three times as long for each run.
 
 - Workers begin as copies (`fork`) of your test. **Open connections, pools and executors inside the handler**, and not in `make`, since copies can't share them.
 - **Storage has to be outside the memory**: a file, a database, a server. What a worker changes in a variable is gone when it ends, and `state()` doesn't see it.
 - What `state()` returns has to be something that `pickle` takes.
 - Programs that a worker started die with it. Threads that it started end when the handler returns.
 - What workers print is shown, but pytest's `capsys` doesn't see it. `capfd` does.
+
+## Cut connections
+
+Say that your code sends `COMMIT` and gets an error, since the connection broke. Was the payment saved? If the request was lost, no. If only the answer was, yes. Your code can't tell the two apart, and if it simply tries again, somebody pays twice.
+
+`world.proxy` gives your database or service a second address. Whoever connects there reaches the real one, and now and then loses the connection, in both ways: before a request arrives, or after it was carried out and before the answer.
+
+### Postgres
+
+```python
+import psycopg
+from vow_check import check_handler
+
+DB = "localhost:5432"  # a database for tests: this empties its tables
+
+def test_payments_survive_a_lost_connection():
+    def make(world):
+        with psycopg.connect(f"postgresql://postgres:secret@{DB}/test") as db:
+            db.execute("TRUNCATE payments")
+        url = f"postgresql://postgres:secret@{world.proxy(DB)}/test"
+
+        def state():
+            with psycopg.connect(f"postgresql://postgres:secret@{DB}/test") as db:
+                return db.execute("SELECT order_id, amount FROM payments ORDER BY 1, 2").fetchall()
+
+        return lambda message: pay(url, message.id), state
+
+    check_handler(make)
+```
+
+If `pay` does its transaction again after an `OperationalError`, and nothing in the table says that it was done, the story has a line like this:
+
+```text
+  6. worker 3 loses the connection to localhost:5432, when `COMMIT` is done but not yet answered
+```
+
+What helps is a unique key, such as the id of the message, saved in the same transaction. Then the second try finds it.
+
+A Postgres that needn't survive a power cut answers much faster, so more runs fit into the time:
+
+```sh
+docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=secret --tmpfs /var/lib/postgresql/data postgres:17 -c fsync=off
+```
+
+### Redis
+
+```python
+def make(world):
+    direct = redis.Redis(host="localhost", port=6379)
+    direct.flushdb()  # a Redis for tests
+    there = world.proxy("localhost:6379")
+
+    def count(message):
+        with redis.Redis(host=there.host, port=there.port) as client:
+            client.incr("orders")
+
+    return count, lambda: int(direct.get("orders") or 0)
+
+check_handler(make, repeats=False, crashes=False)
+```
+
+This fails, although `count` never tries again: **redis-py does it by itself** when it loses the connection (seen with version 8.2.1), and `INCR` counts twice. `SET` doesn't mind that. For a counter, let a Lua script note the id of the message and count in one step, or turn the retries off and decide yourself.
+
+### What to know
+
+- Call `world.proxy` in `make`, once for each service. It takes `"host:port"` and returns `"127.0.0.1:port"`, which also has a `host` and a `port`. Every check takes it, with threads and with `processes=True`.
+- It passes on plain bytes over TCP, so it works for HTTP and most else as well. With TLS, the client may complain that the name of the host is another one.
+- Only the messages are disturbed. While `make` and `state()` run, and when failed messages come again in the end, no connection is cut.
+- A request is whatever the client sends until the next answer. So logging in to Postgres counts as a few requests, and those connections are cut too.
+- `crashes=False` doesn't turn it off. Leave the proxy out for that.
+- With `repeats=False`, a request that ended with an error may have been carried out or not. Both are fine, but not half of it, and not twice.
+- `report.cuts` says how many connections were cut. If nothing went through the proxy, the check says so and fails.
 
 ## What must not happen twice
 
@@ -241,7 +313,7 @@ In Python, `check_log(events, limit=3)` takes dicts and returns a report with `f
 
 ## Reading the story
 
-The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. Threads and databases have a will of their own, so it may take a second try. If it was a matter of milliseconds, the story says so.
+The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. In `'3-unanswered-2'` its 2nd request through a [proxy](#cut-connections) is carried out, and the answer is lost. Threads and databases have a will of their own, so it may take a second try. If it was a matter of milliseconds, the story says so.
 
 | It says | It means |
 |---|---|

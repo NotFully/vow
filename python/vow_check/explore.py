@@ -25,8 +25,11 @@ import threading
 import time
 import warnings
 
+from .wire import Cutter, proxy
+
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
 SLOWER = 0.03  # the same for a process, which takes longer to answer
+REMOTE = 0.1  # the same if there is a proxy: logging in to Postgres alone can take 20 milliseconds
 HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
 ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders of the runs
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
@@ -106,6 +109,7 @@ class World:
         self.now = 1_800_000_000.0
         self._folder = None
         self._seen = {}  # what the clock said to each thread
+        self._cutter, self._owner = Cutter(), os.getpid()
 
     def clock(self):
         """Seconds, like time.time(). Let your leases use it, since the explorer moves it on by hours."""
@@ -116,6 +120,12 @@ class World:
         """Like time.sleep(), on this clock: it waits for nothing. Pauses between retries go faster with it."""
         self.now += max(seconds, 0)
 
+    def proxy(self, address):
+        """Another address for a service at "host:port", such as your Postgres or Redis. Whoever connects there reaches
+        the same service, but sometimes loses the connection: before a request arrives, or after it was carried out
+        and before the answer. Call it in `make`. It returns "127.0.0.1:port", which also has a `host` and a `port`."""
+        return proxy(self._cutter, address, self._owner)
+
     @property
     def folder(self):
         if self._folder is None:
@@ -123,6 +133,7 @@ class World:
         return self._folder
 
     def _close(self):
+        self._cutter.close()
         if self._folder is not None:
             shutil.rmtree(self._folder, ignore_errors=True)
 
@@ -259,7 +270,7 @@ class Process(Worker):
             if stream:
                 stream.flush()  # or the child would print it once more
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)  # about threads, which this explorer has none of
+            warnings.simplefilter("ignore", DeprecationWarning)  # about threads: only those of a proxy, which the child has no use for
             self.pid = os.fork()
         if not self.pid:
             self._live(child)
@@ -395,6 +406,15 @@ class Explorer:
     def note(self, worker, text):
         self.events.append((worker.name if worker else None, text, worker.place if worker else None))
 
+    def cut(self, text):
+        """Notes that a connection was cut, and whose it was if only one worker can have asked. A proxy calls it from a
+        thread of its own."""
+        running = [worker for worker in self.live if worker.state == "running"]
+        if len(running) == 1:
+            self.events.append((running[0].name, text, None if self.processes else running[0].place))
+        else:
+            self.events.append((None, f"somebody {text}", None))
+
     def calling(self, otherwise):
         """The worker whose thread this is. Code under test often puts its fake into a global, where others find it."""
         me = threading.current_thread()
@@ -423,7 +443,7 @@ class Explorer:
         if order != "stop":
             self._switch(worker)
         worker.tell(order)
-        self._listen(worker, SLOWER if self.processes else PATIENCE)
+        self._listen(worker, REMOTE if self.world._cutter.proxies else SLOWER if self.processes else PATIENCE)
 
     def _listen(self, worker, patience):
         end = time.monotonic() + patience
@@ -460,7 +480,8 @@ class Explorer:
 
     def finish(self, order="go", until=lambda: False):
         """Lets everybody end. Code that polls for a lease of a dead worker gets an hour of the clock at each of its
-        later stops, so that the lease ends; code that still doesn't end hangs."""
+        later stops, so that the lease ends; code that still doesn't end hangs. No connection is cut any more."""
+        self.world._cutter.active = False
         if self.processes and order == "stop":
             for worker in self.live:
                 worker.tell("stop")

@@ -92,6 +92,8 @@ The end is one that no calm run gives.
 
 Workers are threads by default. With `processes=True`, in `check_handler` and `check_rule`, they are [real processes](docs/CHECK.md#real-processes) that die by `kill -9`, which also finds a lock file that nobody removes and a `threading.Lock` that guards only one process.
 
+`world.proxy("localhost:5432")` stands between your code and its database, and [cuts the connection](docs/CHECK.md#cut-connections): before a request arrives, or after `COMMIT` went through and before the answer. It works for Postgres, Redis and HTTP.
+
 It goes through the places to stop one after the other, and tries more at random. "Nothing found" is a good sign and not a proof. On macOS, Windows and ARM, plain models of the same rules are the judge. [The guide](docs/CHECK.md) has the rest.
 
 ## What it fits
