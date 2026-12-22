@@ -6,6 +6,30 @@ on:
 permissions:
   contents: read
 jobs:
+  wire:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: secret
+          POSTGRES_INITDB_ARGS: "-c fsync=off -c synchronous_commit=off"
+        ports: ["5432:5432"]
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
+      redis:
+        image: redis:8-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Cut connections to a real Postgres and Redis
+        env:
+          VOW_POSTGRES: postgres:secret@localhost:5432/postgres
+          VOW_REDIS: localhost:6379
+        run: |
+          python3 -m venv "$RUNNER_TEMP/clients"
+          "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" redis==8.2.1
+          "$RUNNER_TEMP/clients/bin/python" -W error tests/test_wire.py -v
   prove:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

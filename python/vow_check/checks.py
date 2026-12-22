@@ -12,6 +12,7 @@ import time
 from .book import Book, proved, settle
 from .explore import Crash, Explorer, Hung, SharedWorld, World, where_from
 from .models import MODELS
+from .wire import CUTS
 
 Message = collections.namedtuple("Message", "id delivery")
 MANY = 1_000_000
@@ -29,19 +30,21 @@ class Broken(AssertionError):
     """Your code did what the proved core forbids. The text tells how."""
 
 
-class Report(collections.namedtuple("Report", "runs acts crashes proved errors files judge", defaults=[None])):
+class Report(collections.namedtuple("Report", "runs acts crashes proved errors files judge cuts", defaults=[None, 0])):
     """What the checker did. `errors` counts the times your code ended with an error of its own, and `files` are those
-    where workers were stopped. `judge` is set if that was your own rule."""
+    where workers were stopped. `judge` is set if that was your own rule. `cuts` counts the connections that were cut."""
 
     def __str__(self):
         judge = self.judge or ("the proved core" if self.proved else "the plain model (tested against the proved core)")
         errors = f", {self.errors} errors of your code" if self.errors else ""
-        return f"{self.runs} runs, {self.crashes} crashes{errors}, {self.acts} times it was done or given out: {judge} agrees with all."
+        cuts = f", {self.cuts} cut connections" if self.cuts else ""
+        return f"{self.runs} runs, {self.crashes} crashes{cuts}{errors}, {self.acts} times it was done or given out: {judge} agrees with all."
 
 
 class Plan(collections.namedtuple("Plan", "story what stop then", defaults=[0])):
     """A run where one worker is stopped at its stop number `stop`, and then somebody else goes. `what` says what
-    happens to it: it only `waits`, or time `passes` as well, or it `dies`. The other one goes to its end, or to its stop
+    happens to it: it only `waits`, or time `passes` as well, or it `dies`. Or its request number `stop` through a proxy
+    loses the connection, `unsent` or `unanswered`. The other one goes to its end, or to its stop
     number `then` and waits there for the first. `story` is the seed of everything else."""
 
     def __str__(self):
@@ -49,7 +52,7 @@ class Plan(collections.namedtuple("Plan", "story what stop then", defaults=[0]))
 
     @classmethod
     def read(cls, text):
-        found = re.fullmatch(rf"(\d+)-({'|'.join(WAYS)})-(\d+)(?:-(\d+))?", text)
+        found = re.fullmatch(rf"(\d+)-({'|'.join(WAYS + CUTS)})-(\d+)(?:-(\d+))?", text)
         if not found:
             raise ValueError(f"there is no seed {text!r}. It is a number, or text such as '3-dies-7'")
         story, what, stop, other = found.groups()
@@ -61,15 +64,16 @@ WAYS = ("waits", "dies", "passes")
 
 def plans(tried):
     """In each story, every place to stop the first worker, one after the other. Then some places to stop both.
-    `tried` holds the last run, which says whether there was such a place."""
+    `tried` holds the last run, which says whether there was such a place, and whether there is a wire to cut."""
+    yield Plan(0, WAYS[0], 1)
     for story in itertools.count():
         most = 0
-        for what in WAYS:
+        for what in CUTS + WAYS if tried[-1].world._cutter.proxies else WAYS:
             for stop in range(1, 200):
                 yield Plan(story, what, stop)
                 if not tried[-1].reached:
                     break
-                most = max(most, stop)
+                most = max(most, stop if what in WAYS else 0)
         r = random.Random(story)
         for _ in range(min(most * most, 20)):
             yield Plan(story, r.choice(WAYS), r.randint(1, most), r.randint(1, most))
@@ -85,7 +89,13 @@ class _Run:
         self.plan, self.reached = seed if isinstance(seed, Plan) else None, False
         self.explorer = Explorer(self.plan.story if self.plan else seed, self.world, watched, workers)
         self.random = self.explorer.random
-        self.code = make(self.world)
+        self.cutter = self.world._cutter
+        self.cutter.random, self.cutter.tell = random.Random(f"{seed} cuts"), self.explorer.cut
+        try:
+            self.code = make(self.world)
+        except BaseException:
+            self.world._close()
+            raise
         if inspect.iscoroutine(self.code):
             self.code.close()
             self.world._close()
@@ -178,11 +188,14 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
     if done and not any(run.completed for run in done):
         error = _last_error(done)
         raise RuntimeError(f"your code never came to a normal end after the work, so nothing was checked. It said: {error!r}")
+    if done and any(run.cutter.proxies for run in done) and not any(run.cutter.requests for run in done):
+        raise RuntimeError("nothing went through the proxy, so no connection was cut. Your code has to connect to the"
+                           " address that `world.proxy` returns")
     files = sorted({os.path.basename(file) for run in done for file in run.explorer.files})
     if done and not files:
         raise RuntimeError("workers never came to a line of your code. Pass `watch` with the modules that hold it")
     return Report(len(done), sum(run.acts for run in done), sum(run.crashes for run in done), by_proof,
-                  sum(run.errors for run in done), files, judge)
+                  sum(run.errors for run in done), files, judge, sum(run.cutter.cuts for run in done))
 
 
 def _last_error(runs):
@@ -333,6 +346,8 @@ def _drive_job(run, work_takes, must_finish, limit):
 
     if run.plan:
         follow(run, one_comes, passes=(1, 30, 600, 7200, 90000), idle=True)
+    else:
+        run.cutter.by_chance()
     for _ in range(0 if run.plan else r.randint(2, 40 + 16 * (limit or 0))):
         if run.broken:
             break
@@ -399,6 +414,7 @@ def turns(run, number, begin, dying=0.1, passes=()):
         run.world.now += passed
         explorer.note(None, f"{span(passed)} pass")
 
+    run.cutter.by_chance()
     resting, explorer.salt = {}, r.choice([None, r.random()])
     for turn in range(number):
         if run.broken:
@@ -457,13 +473,19 @@ def follow(run, begin, dying=0.1, passes=(), idle=False):
     explorer.stops = 0
     for _ in range(r.choice([0, 1, 1, 2])):  # what happened before
         goes(comes())
-    first, explorer.stops = comes(), 1
-    run.reached = goes(first, plan.stop)
+    first = comes()
+    if plan.what in CUTS:
+        run.cutter.at(plan.stop, plan.what)
+        goes(first)
+        run.reached, run.cutter.active = run.cutter.count >= plan.stop, False
+    else:
+        explorer.stops = 1
+        run.reached = goes(first, plan.stop)
     if not run.reached:
         explorer.stops = 0
     elif plan.what == "dies":
         explorer.resume(first, "die")
-    if plan.what != "waits" and passes and not explorer.at_work and not (idle and explorer.live):
+    if plan.what in ("dies", "passes") and passes and not explorer.at_work and not (idle and explorer.live):
         passed = r.choice(passes)
         run.world.now += passed
         explorer.note(None, f"{span(passed)} pass")
@@ -484,11 +506,12 @@ def follow(run, begin, dying=0.1, passes=(), idle=False):
 def asked(explorer, function):
     """What the user's function answers, and the error it ended with. It has a thread of its own, since it may wait for
     a lock that a dead worker kept."""
-    answers, errors = [None], [None]
+    answers, errors, cutting = [None], [None], explorer.world._cutter.active
     worker = explorer.start(lambda _worker: function(), answers.append, traced=False)
     explorer.count -= 1  # it isn't one of the workers of the story
     worker.on_error = errors.append
     explorer.finish()
+    explorer.world._cutter.active = cutting
     return answers[-1], errors[-1]
 
 
@@ -617,6 +640,7 @@ def _drive_limit(run, limit):
             explorer.stops = 0
             explorer.finish()
         return follow(run, one_comes)
+    run.cutter.by_chance()
     for _ in range(r.randint(5, 60 + 6 * limit)):
         if run.broken:
             return

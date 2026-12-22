@@ -48,6 +48,8 @@ It needs no Rattle, no compiler and no changes to your code. The proved programs
 
 Workers are threads by default. With `processes=True`, in `check_handler` and `check_rule`, they are [real processes](https://github.com/NotFully/vow/blob/main/docs/CHECK.md#real-processes) that die by `kill -9` (not on Windows, which has no `fork`).
 
+`world.proxy("localhost:5432")` stands between your code and its database, and [cuts the connection](https://github.com/NotFully/vow/blob/main/docs/CHECK.md#cut-connections): before a request arrives, or after `COMMIT` went through and before the answer. It works for Postgres, Redis and HTTP.
+
 It goes through the places to stop one after the other, and tries more at random. "Nothing found" is a good sign and not a proof: the judge is proved, your code isn't. `check_handler` and `check_rule` have no proved judge. There it is a calm run of your own code, or your rule.
 
 [The guide](https://github.com/NotFully/vow/blob/main/docs/CHECK.md) · [How the proofs work](https://github.com/NotFully/vow) · Apache-2.0. Unofficial, and not affiliated with Anthropic.
