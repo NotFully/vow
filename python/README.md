@@ -1,6 +1,6 @@
 # vow-check
 
-Can your queue handler do its work twice? `vow-check` finds out. It runs a few workers on your code, stops them at any line, lets them die, gives the same message to two of them at once, and asks a formally proved program whether what happened was allowed.
+Does your code survive a crash, a repeated message and a race? `vow-check` finds out, and you write no rules for it. It runs a few workers on your code, stops them at any line and before database queries, lets them die, and sends messages twice. Then it compares the end with what the same messages leave when nothing goes wrong.
 
 ```sh
 pip install vow-check
@@ -9,31 +9,33 @@ vow-check log x.jsonl # checks a log of what really happened
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_the_report_is_sent_once():
-    def make(world):                     # fresh storage for each run
-        db = connect(world.folder / "test.db")
-        def deliver(message, work):      # your code handles one message of the queue
-            handle(db, message.id, send=work, clock=world.clock)
-        return deliver
-    check_job(make)
+def test_payments_survive_anything():
+    def make(world):
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
+
+    check_handler(make)
 ```
-
-If something can go wrong, the test fails and tells the story:
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at handler.py:23  `send()`
-  3. worker 2 gets message-1 as well
-  4. worker 2 does the work AGAIN
-       at handler.py:23  `send()`
-
-To see it again, pass seed=11
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
+
+For money, bookings and jobs, a formally proved program is the judge:
 
 - `check_job` is for what must not happen twice: payments, emails, calls to an LLM, anything with retries.
 - `check_limit` is for what must not be given out more often than there is: coupons, places, licences.
@@ -44,6 +46,6 @@ To see it again, pass seed=11
 
 It needs no Rattle, no compiler and no changes to your code. The proved programs come along and run on x86-64 Linux. On macOS, Windows and ARM, plain Python models of the same rules are the judge. Those are tested against the proved programs, and not proved themselves.
 
-It searches at random, so "nothing found" is a good sign and not a proof. The judge is proved. Your code isn't.
+It goes through the places to stop one after the other, and tries more at random. "Nothing found" is a good sign and not a proof: the judge is proved, your code isn't. `check_handler` and `check_rule` have no proved judge. There it is a calm run of your own code, or your rule.
 
 [The guide](https://github.com/NotFully/vow/blob/main/docs/CHECK.md) · [How the proofs work](https://github.com/NotFully/vow) · Apache-2.0. Unofficial, and not affiliated with Anthropic.

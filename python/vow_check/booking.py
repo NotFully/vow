@@ -89,7 +89,7 @@ def _drive(run, seat, hold_for):
         count[0] += 1
         who, kinds = r.choice(free), ["ask"] * 3 + ["confirm"] * bool(confirm) + ["cancel"] * bool(cancel)
         kind = r.choice(kinds)
-        if holder[0] and holder[0][0] in free and r.random() < 0.3:  # the one who has it has something to do
+        if holder[0] and holder[0][0] in free and r.random() < (0.7 if run.plan else 0.3):  # the one who has it has something to do
             who, unsure = holder[0]
             kind = "confirm" if unsure else "cancel" if cancel else kind
         if kind == "cancel":

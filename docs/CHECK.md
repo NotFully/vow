@@ -1,6 +1,6 @@
 # Checking your own code
 
-`vow-check` looks for ways to make your code do something twice. It runs a few workers on it, stops them at any line, lets them die, repeats messages, and asks a [proved](../README.md) core about everything that happened. You don't need Rattle for this, or a compiler.
+`vow-check` finds out whether your code survives crashes, repeats and races. It runs a few workers on it, stops them at any line and before database queries, lets them die, and repeats messages. Then either a calm run of your own code is the judge, and you write no rules, or a [proved](../README.md) core is, for money, bookings and jobs. You don't need Rattle for this, or a compiler.
 
 ```sh
 pip install vow-check
@@ -8,7 +8,59 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+
+| You have | Take |
+|---|---|
+| A handler or a request that changes your storage | `check_handler` |
+| An effect outside your storage: an email, a call to a bank or a model | `check_job`, `check_refund` |
+| Something that only one may have, or that there is only so much of | `check_booking`, `check_limit` |
+| A rule that must always hold | `check_rule` |
+
+## Any handler
+
+```python
+from vow_check import check_handler
+
+def test_payments_survive_anything():
+    def make(world):
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
+
+    check_handler(make)
+```
+
+```text
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
+
+  1. worker 1 gets message-1
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
+```
+
+A few messages come, some of them twice and at once, and workers die on the way. What failed comes again some hours later, as a queue would bring it. In the end `state()` has to be the same as after a calm run, where each of these messages comes once, one after the other. Any order of them will do.
+
+- `make` returns `(handler, state)`, or `([deposit, withdraw], state)` for several. Each takes a `message` with an `id`, which stays the same when the message comes again.
+- **A handler that returns has dealt with its message.** If it raises an error or returns `False`, the message comes again after 2 hours, 2 more, and 6 more. Any other answer counts as done, also one like `{"status": 409}`, so let the test turn that into `False`.
+- **`state()` returns plain data that `==` can compare**: rows, numbers, dicts. Sort the rows, and leave out times, random ids, and ids that the database counts up, since a race may change those without any harm. The checker compares two calm runs first, and says so if they differ.
+- Messages come again up to about ten hours later. Code that forgets sooner what it has seen looks broken here, and it is, if your queue can be as late.
+- Open a connection for each call. One `:memory:` connection that all workers share mixes up their transactions.
+- Give it what matters to your users, and not the notes of your code, such as a table of attempts.
+- It compares your code with itself. If a calm run is wrong, nobody notices. No proved core takes part.
+
+For a request to a web page, which nobody repeats, pass `repeats=False`. Then each comes once, and one that died, raised or returned `False` must have done all or nothing. Raise or return `False` for "sold out" or "try again" as well. With `crashes=False` too, only races are left.
+
+```python
+check_handler(make, repeats=False, crashes=False)     # does it lose updates when two come at once?
+```
 
 ## What must not happen twice
 
@@ -168,10 +220,11 @@ In Python, `check_log(events, limit=3)` takes dicts and returns a report with `f
 
 ## Reading the story
 
-The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. Threads and databases have a will of their own, so it may take a second try.
+The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. Threads and databases have a will of their own, so it may take a second try. If it was a matter of milliseconds, the story says so.
 
 | It says | It means |
 |---|---|
+| no calm run gives | What your storage holds in the end isn't what these messages leave one at a time (`check_handler`) |
 | twice at once | A second worker did the work while the first was still at it |
 | again after the job was done | Your code returned normally after the work, and later did it once more |
 | more often than the limit allows | You passed `limit`, and there were more tries |
@@ -183,14 +236,14 @@ A try that crashed may be repeated. Between the work and noting it, a worker can
 
 ## Leases and clocks
 
-Let your code take the time from `world.clock`. It works like `time.time`, and the checker moves it on by minutes or days when nobody is at work. With the real time, a lease never ends during a test, and what happens afterwards is never tested.
+Let your code take the time from `world.clock`. It works like `time.time`, and the checker moves it on by minutes or days when nobody is at work. `check_handler`, `check_refund`, `check_booking` and `check_rule` also let time pass while a worker stands still, as a process that hangs for a while does. With the real time, a lease never ends during a test, and what happens afterwards is never tested.
 
 ```python
 handle(..., now=world.clock)                                  # if your code takes a clock
 monkeypatch.setattr(mailer.time, "time", world.clock)          # if it doesn't
 ```
 
-`world.sleep` waits on that clock, and not for real. Pauses between retries go faster with it, and a sleep of more than 30 real seconds looks like a hang.
+`world.sleep` waits on that clock, and not for real. Pauses between retries go faster with it, and a sleep of more than 30 real seconds looks like a hang. If code polls with `time.sleep`, few runs fit into the time. But each `world.sleep` moves the clock for everybody, so somebody who polls long enough outlasts the lease of a worker who is still at it.
 
 A lease that is shorter than the work lets a second worker in. To test that, say how many seconds the work can take: `check_job(make, work_takes=600)`. If a thread of yours renews the lease, leave `work_takes` out, since it can't keep up with this clock.
 
@@ -201,7 +254,8 @@ A lease that is shorter than the work lets a second worker in. To test that, say
 | `limit` | none | No more tries than this, from 1 to 10 (`check_job`) |
 | `must_finish` | `False` | Also checks that the job isn't lost once the crashes are over. Leave it out if you would rather lose a job than repeat it. Not with `limit` |
 | `work_takes` | `0` | Up to how many seconds of `world.clock` the work takes |
-| `crashes` | `True` | Whether workers may die (`check_rule`) |
+| `crashes` | `True` | Whether workers may die (`check_handler`, `check_rule`) |
+| `repeats` | `True` | Whether messages come again (`check_handler`) |
 | `seconds`, `runs` | `10`, `2000` | It stops at whichever comes first |
 | `seed` | none | Only this run |
 | `watch` | your files | The modules where workers may be stopped. By default it is every file under the current folder that isn't an installed package |
@@ -213,8 +267,8 @@ When `deliver` returns without doing the work, the checker takes that as "not no
 
 ## What it can't see
 
-- **It searches, and doesn't prove.** The judge is proved. Your code is only tested, though on far more orders of events than you would write down.
-- **It stops workers between lines of Python**, and not inside a line or a library. `watch` takes modules and packages.
+- **It searches, and doesn't prove.** Half of the runs go through the places to stop a worker one after the other, and half are up to chance. The judge is proved, except in `check_handler` and `check_rule`. Your code is only tested, though on far more orders of events than you would write down.
+- **It stops workers between lines of your Python**, and before each database query that a line of yours sends, also from inside a library. They may die there too. That works for `sqlite3` and for clients that are written in Python. What happens inside other libraries it doesn't see. `watch` takes modules and packages.
 - **All workers are threads of one process.** So whatever belongs to a process is shared here: a `threading.Lock` (code that relies on it passes here, and fails with two processes), but also the pid, `fcntl.lockf`, and raw file descriptors, which a dead worker doesn't close. Code that tells workers apart by pid, or locks with `lockf`, looks broken here.
 - **Each async worker has an event loop of its own**, as if in a process of its own. Code that is right only because everything runs in one loop looks broken here, such as a check and a write to a variable without an `await` in between. An `asyncio.Lock` or a connection pool that workers share is refused.
 - **Threads that your code starts aren't stopped**, so a race among them stays hidden. If such a thread calls `work`, it counts for the delivery that started it, unless `work` was in a global: then it may count for another.

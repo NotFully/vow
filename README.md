@@ -55,36 +55,42 @@ Anthropic publishes no binaries, so `setup.sh` downloads the compiler from [ratt
 
 ## Check your own code
 
-You can use the proved cores without Rattle, a compiler or a line of proof. `vow-check` is a Python package of half a megabyte that crashes and races **your** code, and asks a proved core whether what happened was allowed.
+Does your code survive a crash, a repeated message and a race? `vow-check` is a Python package that finds out, and you write no rules for it. It runs a few workers on **your** code, stops them at any line and before database queries, lets them die, and sends messages twice. Then it compares the end with what the same messages leave when nothing goes wrong. You need no Rattle, no compiler and no proof.
 
 ```sh
 pip install vow-check
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_a_receipt_goes_out_once():
+def test_payments_survive_anything():
     def make(world):
-        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
 
-    check_job(make)
+    check_handler(make)
 ```
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at mailer.py:15  `send(order_id)`
-  3. worker 2 gets message-2
-  4. worker 2 does the work AGAIN
-       at mailer.py:15  `send(order_id)`
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-There are more checks: `check_refund` for money that goes back, `check_booking` for what one customer at a time may have, `check_limit` for what there is only so much of, and `check_rule` for a rule of your own. `vow-check log events.jsonl` looks for the same mistakes in a log of what has already happened, whatever language wrote it.
+`check_handler` compares your code with itself, so it doesn't see what is wrong even on a calm day. Where money and bookings are at stake, a **proved** core is the judge: `check_job` for what must not be done twice, such as an email or a call to a bank, `check_refund` for money that goes back, `check_booking` for what one customer at a time may have, and `check_limit` for what there is only so much of. `check_rule` takes a rule of your own. `vow-check log events.jsonl` looks for the same mistakes in a log of what has already happened, whatever language wrote it.
 
-It searches at random, so "nothing found" is a good sign and not a proof. On macOS, Windows and ARM, plain models of the same rules are the judge. [The guide](docs/CHECK.md) has the rest.
+It goes through the places to stop one after the other, and tries more at random. "Nothing found" is a good sign and not a proof. On macOS, Windows and ARM, plain models of the same rules are the judge. [The guide](docs/CHECK.md) has the rest.
 
 ## What it fits
 

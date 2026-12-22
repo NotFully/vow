@@ -55,36 +55,42 @@ Anthropic 没有发布二进制文件，因此 `setup.sh` 会从 [rattleup](http
 
 ## 检查你自己的代码
 
-不需要 Rattle，不需要编译器，也不用写一行证明，就能用上这些经过证明的核心。`vow-check` 是一个半兆字节的 Python 包：它让**你的**代码崩溃、让多个 worker 互相竞争，再问经过证明的核心，发生的事情是否被允许。
+你的代码经得起崩溃、重复消息和竞争吗？`vow-check` 是一个 Python 包，它能查出来，而且不需要你写任何规则。它用几个 worker 运行**你的**代码，在任意一行以及数据库查询之前让它们停下，让它们崩溃，把消息发送两次，然后把最终结果与同样的消息在一切正常时留下的结果进行比较。不需要 Rattle、编译器或证明。
 
 ```sh
 pip install vow-check
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_a_receipt_goes_out_once():
+def test_payments_survive_anything():
     def make(world):
-        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
 
-    check_job(make)
+    check_handler(make)
 ```
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at mailer.py:15  `send(order_id)`
-  3. worker 2 gets message-2
-  4. worker 2 does the work AGAIN
-       at mailer.py:15  `send(order_id)`
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-还有其他检查：`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_limit` 用于数量有限的东西，`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
+`check_handler` 拿你的代码和它自己比较，所以平静时就存在的错误它看不出来。涉及金钱和预订时，由**经过证明**的核心来判断：`check_job` 用于不能做两次的事，例如发邮件或请求银行，`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_limit` 用于数量有限的东西。`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
 
-搜索是随机的，所以“什么也没找到”是好兆头，不是证明。在 macOS、Windows 和 ARM 上，由同样规则的普通模型来判断。其余内容见[指南](CHECK.md)（英文）。
+它会依次尝试各个停止位置，另外再随机尝试一些。“什么也没找到”是好兆头，不是证明。在 macOS、Windows 和 ARM 上，由同样规则的普通模型来判断。其余内容见[指南](CHECK.md)（英文）。
 
 ## 适用范围
 

@@ -55,36 +55,42 @@ Anthropic no publica binarios, así que `setup.sh` descarga el compilador de [ra
 
 ## Comprueba tu propio código
 
-Puedes usar los núcleos demostrados sin Rattle, sin compilador y sin escribir una sola demostración. `vow-check` es un paquete de Python de medio megabyte que hace caer **tu** código, provoca carreras en él y le pregunta a un núcleo demostrado si lo que ocurrió estaba permitido.
+¿Sobrevive tu código a una caída, a un mensaje repetido y a una carrera? `vow-check` es un paquete de Python que lo averigua, y no tienes que escribir ninguna regla. Ejecuta **tu** código en varios workers, los detiene en cualquier línea y antes de las consultas a la base de datos, los hace caer y envía mensajes dos veces. Después compara el final con lo que dejan los mismos mensajes cuando nada sale mal. No necesitas Rattle, ni compilador, ni demostraciones.
 
 ```sh
 pip install vow-check
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_a_receipt_goes_out_once():
+def test_payments_survive_anything():
     def make(world):
-        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
 
-    check_job(make)
+    check_handler(make)
 ```
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at mailer.py:15  `send(order_id)`
-  3. worker 2 gets message-2
-  4. worker 2 does the work AGAIN
-       at mailer.py:15  `send(order_id)`
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-Hay más comprobaciones: `check_refund` para el dinero que se devuelve, `check_booking` para lo que solo puede tener un cliente a la vez, `check_limit` para lo que hay en cantidad limitada y `check_rule` para una regla tuya. `vow-check log events.jsonl` busca los mismos errores en un registro de lo que ya ocurrió, sea cual sea el lenguaje del servicio.
+`check_handler` compara tu código consigo mismo, así que no ve lo que está mal incluso en un día tranquilo. Cuando hay dinero o reservas en juego, el juez es un núcleo **demostrado**: `check_job` para lo que no debe hacerse dos veces, como un correo o una llamada al banco, `check_refund` para el dinero que se devuelve, `check_booking` para lo que solo puede tener un cliente a la vez y `check_limit` para lo que hay en cantidad limitada. `check_rule` acepta una regla tuya. `vow-check log events.jsonl` busca los mismos errores en un registro de lo que ya ocurrió, sea cual sea el lenguaje del servicio.
 
-Busca al azar, así que «no se encontró nada» es buena señal, pero no una demostración. En macOS, Windows y ARM juzgan modelos normales de las mismas reglas. El resto está en [la guía](CHECK.md) (en inglés).
+Recorre uno tras otro los lugares donde parar y prueba más al azar. «No se encontró nada» es buena señal, pero no una demostración. En macOS, Windows y ARM juzgan modelos normales de las mismas reglas. El resto está en [la guía](CHECK.md) (en inglés).
 
 ## Para qué sirve
 

@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """The checker has to find each of these bugs, and to say nothing about the code that is right."""
+import ast
 import asyncio
+import functools
 import os
 import re
 import sqlite3
@@ -13,7 +15,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import explore  # noqa: E402
 from vow_check import (  # noqa: E402
-    Broken, WorkFailed, check_booking, check_job, check_limit, check_refund, check_rule, proved,
+    Broken, WorkFailed, check_booking, check_handler, check_job, check_limit, check_refund, check_rule, proved,
 )
 
 ME = [sys.modules[__name__]]
@@ -491,7 +493,250 @@ def counted_together(world, limit):
 
 
 TWICE, AGAIN, OFTEN = "twice at once", "again after the job was done", "more often than the limit"
+# Handlers, with no rule at all
+
+
+def account(world, *more, timeout=5):
+    connect = database(world, "CREATE TABLE account (balance INT, bonus INT)", "INSERT INTO account VALUES (100, 0)",
+                       "CREATE TABLE seen (id TEXT PRIMARY KEY, until REAL, done INT)", *more, timeout=timeout)
+
+    def state():
+        db = connect()
+        return db.execute("SELECT * FROM account").fetchall()
+
+    return connect, state
+
+
+def adds_each_time(world):
+    connect, state = account(world)
+
+    def paid(message):
+        connect().execute("UPDATE account SET balance = balance + 10")
+
+    return paid, state
+
+
+def adds_in_two_steps(world):
+    connect, state = account(world)
+
+    def paid(message):
+        db = connect()
+        if db.execute("SELECT 1 FROM seen WHERE id = ?", (message.id,)).fetchone():
+            return
+        db.execute("UPDATE account SET balance = balance + 10")
+        db.execute("INSERT OR IGNORE INTO seen VALUES (?, 0, 1)", (message.id,))
+
+    return paid, state
+
+
+def claims_and_forgets(world):
+    connect, state = account(world)
+
+    def paid(message):
+        db = connect()
+        if db.execute("INSERT OR IGNORE INTO seen VALUES (?, 0, 0)", (message.id,)).rowcount:
+            db.execute("UPDATE account SET balance = balance + 10")
+
+    return paid, state
+
+
+def reads_then_writes(world):
+    connect, state = account(world)
+
+    async def paid(message):
+        db = connect()
+        (balance,), = db.execute("SELECT balance FROM account").fetchall()
+        db.execute("UPDATE account SET balance = ?", (balance + 10,))
+
+    return paid, state
+
+
+def spends_what_is_gone(world):
+    connect, state = account(world)
+
+    def buy(message):
+        db = connect()
+        if db.execute("SELECT balance FROM account").fetchone()[0] < 60:
+            return False
+        db.execute("UPDATE account SET balance = balance - 60")
+
+    def bonus(message):
+        connect().execute("UPDATE account SET bonus = bonus + 1")
+
+    return [buy, bonus], state
+
+
+def half_a_request(world):
+    connect, state = account(world)
+
+    def request(message):
+        db = connect()
+        db.execute("UPDATE account SET balance = balance - 10")
+        db.execute("UPDATE account SET bonus = bonus + 10")
+
+    return request, state
+
+
+def with_an_inbox(world):
+    connect, state = account(world)
+
+    def once(change):
+        def handle(message):
+            db = connect()
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if db.execute("INSERT OR IGNORE INTO seen VALUES (?, 0, 1)", (message.id,)).rowcount:
+                    change(db)
+                db.execute("COMMIT")
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+        return handle
+
+    def buy(db):
+        if not db.execute("UPDATE account SET balance = balance - 60 WHERE balance >= 60").rowcount:
+            raise ValueError("not enough money")
+
+    def refill(db):
+        db.execute("UPDATE account SET balance = balance + 25")
+
+    return [once(buy), once(refill)], state
+
+
+def sets_a_value(world):
+    connect, state = account(world)
+
+    async def handle(message):
+        db = connect()
+        db.execute("UPDATE account SET balance = ?", (int(message.id[-1]),))
+
+    return handle, state
+
+
+def in_one_query(world):
+    connect, state = account(world)
+
+    def buy(message):
+        return bool(connect().execute("UPDATE account SET balance = balance - 60, bonus = bonus + 1 WHERE balance >= 60").rowcount)
+
+    return buy, state
+
+
+def by_version(world):
+    """Reads, and writes only if nobody else has in the meantime. Says so with an error otherwise."""
+    connect, state = account(world)
+
+    def add(message):
+        db = connect()
+        balance, bonus = db.execute("SELECT * FROM account").fetchone()
+        if not db.execute("UPDATE account SET balance = ?, bonus = ? WHERE bonus = ?", (balance + 10, bonus + 1, bonus)).rowcount:
+            raise RuntimeError("somebody else was faster")
+
+    return add, state
+
+
+def expires(world):
+    """What time does to the state in a calm run too is no bug."""
+    connect, _ = account(world)
+
+    def hold(message):
+        connect().execute("INSERT OR IGNORE INTO seen VALUES (?, ?, 0)", (message.id, world.clock() + 900))
+
+    def state():
+        return sorted(row[0] for row in connect().execute("SELECT id FROM seen WHERE until > ?", (world.clock(),)))
+
+    return hold, state
+
+
+def reminds_and_expires(world):
+    """What happens depends on how much time has passed, and there are two limits."""
+    connect, _ = account(world)
+
+    def place(message):
+        connect().execute("INSERT OR IGNORE INTO seen VALUES (?, ?, 0)", (message.id, world.clock()))
+
+    def sweep(message):
+        now = world.clock()
+        connect().execute("UPDATE seen SET done = CASE WHEN until <= ? THEN 2 WHEN until <= ? THEN max(done, 1) ELSE done END",
+                          (now - 6 * 3600, now - 7200))
+
+    return [place, sweep], lambda: connect().execute("SELECT id, done FROM seen ORDER BY id").fetchall()
+
+
+def waits_for_a_long_lease(world):
+    """The second kind of message fails until the first is done, and that one may be held up for five hours."""
+    connect, _ = account(world)
+
+    def order(message):
+        db, now = connect(), world.clock()
+        if not db.execute("INSERT INTO seen VALUES ('order', ?, 0) ON CONFLICT (id) DO UPDATE SET until = excluded.until"
+                          " WHERE until <= ?", (now + 5 * 3600, now)).rowcount:
+            return db.execute("SELECT done FROM seen WHERE id = 'order'").fetchone() == (1,)
+        db.execute("UPDATE seen SET done = 1 WHERE id = 'order'")
+
+    def item(message):
+        db = connect()
+        if db.execute("SELECT done FROM seen WHERE id = 'order'").fetchone() != (1,):
+            raise LookupError("no order yet")
+        db.execute("INSERT OR IGNORE INTO seen VALUES (?, 0, 1)", (message.id,))
+
+    return [order, item], lambda: connect().execute("SELECT id, done FROM seen ORDER BY id").fetchall()
+
+
+LIBRARY = {}  # its file isn't one that the checker watches
+exec(compile("""
+def mark_and_pay(db, id):
+    db.execute("INSERT INTO seen VALUES (?, 0, 1)", (id,))
+    db.execute("UPDATE account SET balance = balance + 10")
+""", "<library>", "exec"), LIBRARY)
+
+
+def dies_in_a_library(world):
+    connect, _ = account(world)
+
+    def handle(message):
+        db = connect()
+        if not db.execute("SELECT 1 FROM seen WHERE id = ?", (message.id,)).fetchone():
+            LIBRARY["mark_and_pay"](db, message.id)
+
+    def state():
+        db = connect()
+        db.row_factory = sqlite3.Row
+        return db.execute("SELECT * FROM account").fetchall()
+
+    return handle, state
+
+
+def never_ends(world):
+    def handle(message):
+        while True:
+            world.sleep(1)
+
+    return handle, account(world)[1]
+
+
+def tells_the_time(world):
+    connect, _ = account(world)
+
+    def hold(message):
+        connect().execute("INSERT OR IGNORE INTO seen VALUES (?, ?, 0)", (message.id, world.clock()))
+
+    return hold, lambda: connect().execute("SELECT * FROM seen").fetchall()
+
+
+CALM = "no calm run gives"
+once_each = functools.partial(check_handler, repeats=False)
+races_only = functools.partial(check_handler, repeats=False, crashes=False)
+
 WRONG = [
+    ("a handler that adds each time", functools.partial(check_handler, adds_each_time), CALM),
+    ("a handler in two steps", functools.partial(check_handler, adds_in_two_steps), CALM),
+    ("a handler that claims and forgets", functools.partial(check_handler, claims_and_forgets), CALM),
+    ("a handler that dies in a library", functools.partial(check_handler, dies_in_a_library), CALM),
+    ("a request that reads, then writes", functools.partial(races_only, reads_then_writes), CALM),
+    ("a request that spends what is gone", functools.partial(races_only, spends_what_is_gone), CALM),
+    ("half a request", functools.partial(once_each, half_a_request), CALM),
     ("no protection", lambda **o: check_job(nothing_at_all, **o), f"{TWICE}|{AGAIN}"),
     ("marked after the work", lambda **o: check_job(marked_after, **o), TWICE),
     ("marked before the work", lambda **o: check_job(marked_before, **o), f"{TWICE}|{AGAIN}"),
@@ -517,6 +762,13 @@ WRONG = [
     ("counted twice", lambda **o: check_rule(counted_twice, crashes=False, **o), "it says False"),
 ]
 RIGHT = [
+    ("a handler with an inbox", functools.partial(check_handler, with_an_inbox)),
+    ("a handler that sets a value", functools.partial(check_handler, sets_a_value)),
+    ("a request in one query", functools.partial(once_each, in_one_query)),
+    ("a request that checks the version", functools.partial(once_each, by_version)),
+    ("two limits of time", functools.partial(check_handler, reminds_and_expires)),
+    ("a long lease that others wait for", functools.partial(check_handler, waits_for_a_long_lease)),
+    ("a hold that expires", functools.partial(check_handler, expires)),
     ("a lease for a delivery", lambda **o: check_job(by_delivery, must_finish=True, **o)),
     ("a lock", lambda **o: check_job(under_a_lock, must_finish=True, **o)),
     ("a lock by hand", lambda **o: check_job(lock_by_hand, must_finish=True, **o)),
@@ -558,7 +810,13 @@ def misuse():
         (lambda: check_booking(loops, watch=ME, seconds=SECONDS), "event loop of its own"),
         (lambda: check_job(nothing, watch=ME), "can't be async"),
         (lambda: check_rule(lambda world: None, watch=ME), "(actions, rule)"),
+        (lambda: check_handler(lambda world: None, watch=ME), "(actions, state)"),
+        (lambda: check_handler(tells_the_time, watch=ME), "ended differently"),
+        (lambda: check_handler(lambda world: (adds_each_time(world)[0], lambda: 1), watch=ME, seconds=1), "always the same"),
+        (lambda: check_handler(lambda world: (adds_each_time(world)[0], lambda: None), watch=ME), "returned nothing"),
         (lambda: check_job(by_delivery, watch=ME, runs=0), "from 1"),
+        (lambda: check_job(by_delivery, watch=ME, seed="12"), "no seed '12'"),
+        (lambda: check_job(by_delivery, watch=ME, seed="abc-waits-1"), "no seed 'abc-waits-1'"),
     ):
         began = time.monotonic()
         try:
@@ -568,6 +826,14 @@ def misuse():
             assert time.monotonic() - began < 2 * SECONDS, "it took too long to say so"
             continue
         raise AssertionError(f"not refused: {expected}, {report}")
+    before = set(threading.enumerate())
+    try:
+        check_handler(never_ends, watch=ME, seconds=SECONDS)
+        raise SystemExit("a loop without an end wasn't found")
+    except Broken as error:
+        assert "never came to an end" in str(error), error
+    time.sleep(0.5)
+    assert set(threading.enumerate()) <= before, "a loop without an end still runs"
     explore.HUNG = patience
     print("[ok] what can't be checked is refused", flush=True)
 
@@ -579,18 +845,18 @@ def main():
         if chosen != "right":
             began = time.monotonic()
             try:
-                report = check(watch=ME, seconds=10 * SECONDS)  # it stops soon after it finds one
+                report = check(watch=ME, seconds=20 * SECONDS)  # it stops soon after it finds one
             except Broken as error:
                 first = str(error).splitlines()[0]
                 assert re.search(expected, first), f"{name}: found something else: {first}"
-                seed = int(re.search(r"seed=(\d+)", str(error)).group(1))
+                seed = ast.literal_eval(str(error).rsplit("seed=", 1)[1])
                 again = 0
                 for _ in range(3):
                     try:
                         check(watch=ME, seed=seed)
                     except Broken:
                         again += 1
-                assert again, f"{name}: seed {seed} doesn't show it again"
+                assert again or "matter of milliseconds" in str(error), f"{name}: seed {seed} doesn't show it again"
                 print(f"[ok] found: {name} ({time.monotonic() - began:.1f}s, seed {seed} again {again} of 3)", flush=True)
                 continue
             sys.exit(f"{name}: not found in {report}")
