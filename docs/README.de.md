@@ -55,34 +55,42 @@ Anthropic veröffentlicht keine Binärdateien. Deshalb lädt `setup.sh` den Comp
 
 ## Eigenen Code prüfen
 
-Die bewiesenen Kerne kannst du auch ohne Rattle, ohne Compiler und ohne eine Zeile Beweis nutzen. `vow-check` ist ein Python-Paket von einem halben Megabyte. Es lässt **deinen** Code abstürzen, schickt mehrere Worker gegeneinander ins Rennen und fragt einen bewiesenen Kern, ob das, was passiert ist, erlaubt war.
+Übersteht dein Code einen Absturz, eine doppelte Nachricht und ein Wettrennen? `vow-check` ist ein Python-Paket, das es herausfindet, und du schreibst dafür keine Regeln. Es lässt **deinen** Code in mehreren Workern laufen, hält sie an jeder Zeile und vor Datenbankabfragen an, lässt sie abstürzen und schickt Nachrichten doppelt. Dann vergleicht es das Ende mit dem, was dieselben Nachrichten hinterlassen, wenn nichts schiefgeht. Du brauchst kein Rattle, keinen Compiler und keine Beweise.
 
 ```sh
 pip install vow-check
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_a_receipt_goes_out_once():
+def test_payments_survive_anything():
     def make(world):
-        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
 
-    check_job(make)
+    check_handler(make)
 ```
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at mailer.py:15  `send(order_id)`
-  3. worker 2 gets message-2
-  4. worker 2 does the work AGAIN
-       at mailer.py:15  `send(order_id)`
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-Die Suche ist zufällig. „Nichts gefunden“ ist also ein gutes Zeichen und kein Beweis. Auf macOS, Windows und ARM urteilen einfache Modelle derselben Regeln. Den Rest erklärt [die Anleitung](CHECK.md) (auf Englisch).
+`check_handler` vergleicht deinen Code mit sich selbst. Was auch an ruhigen Tagen falsch ist, sieht es also nicht. Wo es um Geld und Buchungen geht, urteilt ein **bewiesener** Kern: `check_job` für das, was nicht zweimal passieren darf, etwa eine E-Mail oder ein Aufruf bei der Bank, `check_refund` für Geld, das zurückgeht, `check_booking` für das, was immer nur ein Kunde haben darf, und `check_limit` für das, wovon es nur eine bestimmte Menge gibt. `check_rule` nimmt eine eigene Regel. `vow-check log events.jsonl` sucht dieselben Fehler in einem Log dessen, was schon passiert ist, egal in welcher Sprache der Dienst geschrieben ist.
+
+Es geht die Haltestellen der Reihe nach durch und probiert weitere zufällig aus. „Nichts gefunden“ ist ein gutes Zeichen und kein Beweis. Auf macOS, Windows und ARM urteilen einfache Modelle derselben Regeln. Den Rest erklärt [die Anleitung](CHECK.md) (auf Englisch).
 
 ## Wofür es passt
 

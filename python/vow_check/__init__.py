@@ -1,5 +1,14 @@
-"""Finds out whether your code can do something twice: it crashes and races it, and a proved core is the judge."""
-from .checks import Broken, Message, Report, WorkFailed, check_job, check_limit, proved
+"""Finds out what your code does when it is raced, repeated and cut short. A proved core is the judge."""
+from .book import proved
+from .booking import check_booking
+from .checks import Broken, Message, Report, WorkFailed, check_job, check_limit
 from .client import Core, CoreError
+from .handler import check_handler
+from .log import Finding, LogError, LogReport, check_log
+from .refund import Request, check_refund
+from .rule import check_rule
 
-__all__ = ["Broken", "Core", "CoreError", "Message", "Report", "WorkFailed", "check_job", "check_limit", "proved"]
+__all__ = [
+    "Broken", "Core", "CoreError", "Finding", "LogError", "LogReport", "Message", "Report", "Request", "WorkFailed",
+    "check_booking", "check_handler", "check_job", "check_limit", "check_log", "check_refund", "check_rule", "proved",
+]

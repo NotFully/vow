@@ -55,34 +55,42 @@ Anthropic бинарники не публикует, поэтому `setup.sh` 
 
 ## Проверить свой код
 
-Доказанными ядрами можно пользоваться без Rattle, без компилятора и без единой строчки доказательств. `vow-check` — пакет для Python на полмегабайта. Он роняет **ваш** код, устраивает в нём гонки и спрашивает у доказанного ядра, можно ли было так делать.
+Переживёт ли твой код падение, повтор сообщения и гонку? `vow-check` — пакет для Python, который это проверяет, и правила для него писать не надо. Он запускает **твой** код в нескольких обработчиках, останавливает их на любой строке и перед запросами к базе, роняет, присылает сообщения дважды. А потом сравнивает итог с тем, что те же сообщения оставляют, когда всё идёт спокойно. Ни Rattle, ни компилятор, ни доказательства не нужны.
 
 ```sh
 pip install vow-check
 ```
 
 ```python
-from vow_check import check_job
+from vow_check import check_handler
 
-def test_a_receipt_goes_out_once():
+def test_payments_survive_anything():
     def make(world):
-        return lambda message, work: handle(world.folder / "shop.db", "order-1", send=work)
+        path = world.folder / "shop.db"
+        wallet.set_up(path)                                    # empty storage, new for each run
+        handle = lambda message: wallet.top_up(path, message.id)   # your code
+        state = lambda: wallet.balances(path)                  # what your storage holds
+        return handle, state
 
-    check_job(make)
+    check_handler(make)
 ```
 
 ```text
-The work was done twice at once.
+The end is one that no calm run gives.
+  It is           [(200,)]
+  One at a time:  [(100,)]
 
   1. worker 1 gets message-1
-  2. worker 1 does the work, try 1
-       at mailer.py:15  `send(order_id)`
-  3. worker 2 gets message-2
-  4. worker 2 does the work AGAIN
-       at mailer.py:15  `send(order_id)`
+  2. worker 2 gets message-1 again
+  3. worker 1 stands still
+       at wallet.py:19  `db.execute("UPDATE wallet SET balance = balance + 100")`
+  4. worker 2 comes to its end
+  5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-Поиск случайный, поэтому «ничего не нашлось» — хороший знак, а не доказательство. На macOS, Windows и ARM судят обычные модели тех же правил. Остальное — в [руководстве](CHECK.md) (на английском).
+`check_handler` сравнивает код с ним же самим, поэтому не видит того, что неверно и в спокойный день. Там, где речь о деньгах и бронях, судит **доказанное** ядро: `check_job` — для того, что нельзя сделать дважды, например письма или запроса в банк, `check_refund` — для возврата денег, `check_booking` — для того, что достаётся только одному клиенту, `check_limit` — для того, чего ограниченное количество. `check_rule` принимает твоё собственное правило. А `vow-check log events.jsonl` ищет те же ошибки в логе того, что уже произошло, на каком бы языке ни был написан сервис.
+
+Он перебирает места для остановки по очереди и ещё пробует случайные. «Ничего не нашлось» — хороший знак, а не доказательство. На macOS, Windows и ARM судят обычные модели тех же правил. Остальное — в [руководстве](CHECK.md) (на английском).
 
 ## Для чего подходит
 

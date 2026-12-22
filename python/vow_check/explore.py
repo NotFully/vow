@@ -5,6 +5,7 @@ only one of them runs at a time, unless one waits for a lock that another holds.
 """
 import ast
 import asyncio
+import ctypes
 import functools
 import gc
 import inspect
@@ -21,6 +22,7 @@ import time
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
 HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
+QUERIES = {"execute", "executemany", "executescript", "commit", "sendall"}  # what a database or its client calls in C
 GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
 
 
@@ -35,6 +37,10 @@ class Stopped(BaseException):
 
 class Hung(Exception):
     pass
+
+
+OWN_LOOP = ("each async worker has an event loop of its own here, as in a process of its own. So they can't share an"
+            " asyncio.Lock, a connection or a pool: make those inside the call. ")
 
 
 def where_from(watch):
@@ -80,9 +86,11 @@ class World:
     def __init__(self):
         self.now = 1_800_000_000.0
         self._folder = None
+        self._seen = {}  # what the clock said to each thread
 
     def clock(self):
         """Seconds, like time.time(). Let your leases use it, since the explorer moves it on by hours."""
+        self._seen.setdefault(threading.current_thread(), set()).add(self.now)
         return self.now
 
     def sleep(self, seconds):
@@ -101,12 +109,18 @@ class World:
 
 
 class Worker:
-    def __init__(self, explorer, name, action, seed):
-        self.explorer, self.name, self.action = explorer, name, action
+    def __init__(self, explorer, name, action, seed, traced):
+        self.explorer, self.name, self.action, self.traced = explorer, name, action, traced
         self.random, self.order, self.go = random.Random(seed), None, threading.Semaphore(0)
         self.state, self.place, self.dead, self.ending = "ready", None, False, None
+        self.just_came = False  # to this line, so that its first query needs no stop of its own
         self.on_death, self.on_error = lambda: None, lambda error: None
         self.thread = threading.Thread(target=self._run, name=f"vow-check {name}", daemon=True)
+
+    def awaits(self):
+        """Whether its event loop has nothing to do but wait."""
+        frame = sys._current_frames().get(self.thread.ident)
+        return bool(frame) and frame.f_globals.get("__name__") == "selectors"
 
     # The rest of this class runs in the worker's own thread.
     def _run(self):
@@ -114,20 +128,29 @@ class Worker:
         try:
             if self.order == "stop":
                 raise Stopped
-            sys.settrace(self._trace)
+            if self.traced:
+                sys.setprofile(self._query)
+                sys.settrace(self._trace)
             result = self.action(self)
             if inspect.iscoroutine(result):
                 asyncio.run(result)
         except (Crash, Stopped):
             pass
         except BaseException as error:  # the code under test may raise what it likes: its job just isn't done
+            if isinstance(error, RuntimeError) and "different" in str(error) and "loop" in str(error):
+                self.explorer.other_loop = error
             self.on_error(error)
         finally:
             sys.settrace(None)
+            sys.setprofile(None)
             self.action = None
             if self.dead:
                 gc.collect()  # closes what the dead worker had open, such as a transaction, as the death of a process does
             self._say("ended")
+
+    def stop(self):
+        """Ends a loop that never stops by itself. Whoever waits for a lock ends when it gets it."""
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(self.thread.ident), ctypes.py_object(Stopped))
 
     def _say(self, state):
         self.state = state
@@ -147,9 +170,18 @@ class Worker:
         if event == "line":
             self.place = file, line = frame.f_code.co_filename, frame.f_lineno
             self.explorer.files.add(file)
-            if self.ending or self.random.random() < self.explorer.stops:
+            self.just_came = True
+            if self.ending or self.random.random() < self.explorer.stops or self.explorer.is_hot(line):
                 self.pause(now=line not in headers_of_with(file))
         return self._line
+
+    def _query(self, _frame, event, function):
+        """Stops before a query in the middle of a line, such as the second one that an ORM sends. A worker that has to
+        die does so before the query, or half of the time at its next line, since the library may hold a lock."""
+        if event == "c_call" and getattr(function, "__name__", None) in QUERIES and self.place and not self.dead:
+            first, self.just_came = self.just_came, False
+            if not first and not self.ending and self.random.random() < self.explorer.stops:
+                self.pause(now=self.random.random() < 0.5)
 
     def pause(self, now=True):
         """Lets the explorer decide what happens next. If the worker can't die `now`, it does so at its next line.
@@ -178,7 +210,17 @@ class Explorer:
         self.stops = self.random.choice([0.05, 0.2, 0.5])
         self.news, self.live, self.count = queue.Queue(), [], 0
         self.lock, self.events, self.last, self.died, self.files = threading.Lock(), [], None, False, set()
+        self.other_loop = None
+        self.hot, self.salt = {}, None  # with a salt, this run stops at some lines each time that somebody comes there
         self.at_work = set()  # those who are inside the work: they go first, and the clock waits for them
+
+    def is_hot(self, line):
+        """Bugs hide between two certain lines, so in some runs a few lines are always a place to stand still for long."""
+        if self.salt is None:
+            return False
+        if line not in self.hot:
+            self.hot[line] = random.Random(f"{self.salt} {line}").random() < 0.15
+        return self.hot[line]
 
     def note(self, worker, text):
         self.events.append((worker.name if worker else None, text, worker.place if worker else None))
@@ -196,9 +238,9 @@ class Explorer:
             if not mine or mine[-1][2] != before.place:
                 self.note(before, "stands still")
 
-    def start(self, action):
+    def start(self, action, traced=True):
         self.count += 1
-        worker = Worker(self, f"worker {self.count}", action, self.random.random())
+        worker = Worker(self, f"worker {self.count}", action, self.random.random(), traced)
         self.live.append(worker)
         worker.thread.start()
         return worker
@@ -219,6 +261,9 @@ class Explorer:
             except queue.Empty:
                 break
         self.live = [each for each in self.live if each.state != "ended"]
+        if self.other_loop and worker.order != "stop":
+            self.died = True  # nobody frees what the others wait for, so don't wait for them long
+            raise RuntimeError(OWN_LOOP + f"It said: {self.other_loop}")
 
     def waiting(self):
         return [worker for worker in self.live if worker.state in ("ready", "paused")]
@@ -233,12 +278,13 @@ class Explorer:
     def finish(self, order="go", until=lambda: False):
         """Lets everybody end. Code that polls for a lease of a dead worker gets an hour of the clock at each of its
         later stops, so that the lease ends; code that still doesn't end hangs."""
-        quiet, turns = time.monotonic() + self._hung(), 0
+        quiet, turns, told = time.monotonic() + self._hung(), 0, set()
         while self.live and not until():
             ready = sorted(self.waiting(), key=lambda worker: worker not in self.at_work)
             if ready:
                 turns += 1
                 if turns > 2 * POLLS:
+                    self.died = True
                     raise Hung(ready[0].place)
                 if turns > POLLS and not self.at_work & set(self.live):
                     self.world.now += 3600
@@ -246,7 +292,15 @@ class Explorer:
                 quiet = time.monotonic() + self._hung()
             else:
                 self.wait()
+                for worker in self.live if order == "stop" else ():
+                    if worker.state == "running" and worker not in told:
+                        told.add(worker)
+                        worker.stop()
                 if time.monotonic() > quiet:
                     if order == "stop":
                         return
+                    if any(worker.awaits() for worker in self.live):
+                        self.died = True
+                        raise RuntimeError(OWN_LOOP + "One of them awaits something that never came")
+                    self.died = True  # so nobody waits as long for them again
                     raise Hung(self.live[0].place)
