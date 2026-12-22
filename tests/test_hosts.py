@@ -19,7 +19,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 import example_host  # noqa: E402
 import vow_journal  # noqa: E402
-from example_host import act, catch_up, order, refund, revoke, settle, work  # noqa: E402
+from example_host import act, bill, cancel, catch_up, guarded, order, refund, revoke, settle, stop, work  # noqa: E402
 from vow_check import Broken, TooFewRuns, check_handler, check_job, check_limit, check_rule  # noqa: E402
 from vow_client import Core  # noqa: E402
 from vow_journal import Journal, Unfinished  # noqa: E402
@@ -42,6 +42,19 @@ class Fuse:
         self.left -= 1
         if self.left == 0:
             raise Crash
+
+
+class Late(Journal):
+    """Somebody calls the effect off just after the core has decided on it, and before this worker begins."""
+
+    def __init__(self, *words, call_off, **more):
+        super().__init__(*words, **more)
+        self.call_off = call_off
+
+    def tell(self, *words, **more):
+        decision = super().tell(*words, **more)
+        assert self.call_off() == []
+        return decision
 
 
 class Fragile(Journal):
@@ -184,6 +197,124 @@ def crash_orders(folder):
         assert sorted(effect for _, effect in dict(calls).items()) == [("issue",), ("send_back", 1, 2000)], (n, calls)
         if not crashed:
             return n - 1
+
+
+def crash_bills(folder):
+    for n in range(1, 100):
+        fuse, calls = Fuse(n), []
+
+        def bank(name, effect, key):
+            fuse()
+            calls.append((key, effect))
+            fuse()
+            return True
+
+        path, crashed = folder / f"bill{n}.db", False
+        for period in (1, 1, 2, 1):  # the scheduler asks again, and late
+            while True:
+                try:
+                    bill(Fragile(path, Core("subscription"), True, fuse), "S", period, bank)
+                    break
+                except Crash:
+                    crashed = True
+        catch_up(Journal(path, Core("subscription"), True), bank)
+        assert list(dict(calls).values()) == [("charge", 1), ("charge", 2)], (n, calls)
+        if not crashed:
+            return n - 1
+
+
+def cancelled(folder):
+    """A cancellation calls off a charge that hasn't begun, and says which one has. Neither is ever repeated."""
+    path, calls = folder / "cancelled.db", []
+    journal = Journal(path, Core("subscription"), True)
+    bank = lambda name, effect, key: calls.append(effect[1]) or True  # noqa: E731
+
+    slow = journal.tell("S", "subscription", "due 1")
+    assert cancel(journal, "S") == [] and not journal.begin(slow)
+    assert catch_up(journal, bank) == set() and bill(journal, "S", 2, bank) == "inactive" and not calls
+    late = Late(path, Core("subscription"), True, call_off=lambda: cancel(journal, "L"))
+    assert bill(late, "L", 1, bank) == "called off" and not calls
+
+    def dies(name, effect, key):
+        calls.append(effect[1])
+        assert [d.effect for d in cancel(Journal(path, Core("subscription"), True), "S")] == [("charge", 3)]
+        raise Crash
+
+    journal.finish(journal.tell("S", None, "resume"))
+    try:
+        bill(journal, "S", 3, dies)
+        raise AssertionError
+    except Crash:
+        pass
+    assert not journal.undone() and [d.effect for d in journal.overtaken()] == [("charge", 3)]
+    journal.finish(journal.tell("S", None, "resume"))
+    assert [bill(journal, "S", period, bank) for period in (3, 4)] == ["past", "charge"] and calls == [3, 4]
+    assert bill(journal, "S", 5, lambda *_: False) == "declined" and [d.effect for d in journal.declined()] == [("charge", 5)]
+
+
+def agents(path):
+    return Journal(path, Core("agent"), False, performs={"perform"})
+
+
+def ready(journal, name="A"):
+    """An agent with a yes to its action 7."""
+    question = guarded(journal, name, 100, 7, 10, None)
+    assert question[0] == "ask_person" and question[2:] == (7, 10), question
+    assert journal.tell(name, None, f"confirm {question[1]}").effect == ("confirmed", question[1])
+
+
+def crash_agents(folder):
+    """A yes is good for one time, and a person can see if it was used up for nothing."""
+    for n in range(1, 100):
+        fuse, done, path, crashed = Fuse(n), [], folder / f"agent{n}.db", False
+        journal = agents(path)
+        ready(journal)
+
+        def do(action):
+            fuse()
+            done.append(action)
+            fuse()
+
+        try:
+            guarded(Fragile(path, Core("agent"), False, fuse, {"perform"}), "A", 100, 7, 10, do)
+        except Crash:
+            crashed = True
+        allowed = journal.peek("A", None, "act 7 10")[0] == "perform"
+        assert done in ([], [7]) and (allowed or done or journal.undone()), (n, done)
+        assert not (allowed and (done or journal.undone())), (n, done)
+        if not crashed:
+            assert done and not journal.undone()
+            return n - 1
+
+
+def stopped(folder, rounds):
+    """After a stop nothing begins, and the stop says what had begun."""
+    path, done = folder / "stopped.db", []
+    journal = agents(path)
+    assert stop(journal, "new") == [] and guarded(journal, "new", 100, 7, 10, done.append) == ("stopped",)
+    ready(journal)
+    slow = journal.tell("A", None, "act 7 10")
+    assert slow.effect == ("perform", 1, 7, 10) and stop(journal, "A") == [] and not journal.begin(slow)
+    ready(journal, "L")
+    late = Late(path, Core("agent"), False, performs={"perform"}, call_off=lambda: stop(journal, "L"))
+    assert guarded(late, "L", 100, 7, 10, done.append) == ("called off",) and not done
+    for i in range(rounds):
+        name, done, gate, late = f"R{i}", [], threading.Barrier(2), random.random() / 300
+        ready(journal, name)
+
+        def work():
+            mine = agents(path)
+            gate.wait()
+            guarded(mine, name, 100, 7, 10, lambda action: (time.sleep(random.random() / 1000), done.append(action)))
+
+        worker = threading.Thread(target=work)
+        worker.start()
+        gate.wait()
+        time.sleep(late)
+        begun, before = stop(journal, name), len(done)
+        worker.join()
+        assert len(done) <= 1 and (len(done) == before or begun), (i, begun, done)
+        assert guarded(journal, name, 100, 7, 10, done.append) == ("stopped",)
 
 
 def race(folder, rounds):
@@ -581,6 +712,52 @@ def orders_killed(world):
     return handle, bought.all
 
 
+def outcomes(journal, outcome, effect):
+    return {d.key for d in journal._with(f"outcome = '{outcome}'", None) if d.effect[0] == effect}
+
+
+def bills_killed(world):
+    opened, charged = opener(world, "subscription", redo=True), Notes(world.folder / "bank.db")
+    bank = lambda name, effect, key: charged.add(f"{key} {effect[1]}", key)  # noqa: E731
+
+    def rule():
+        journal = opened()
+        assert not catch_up(journal, bank)
+        keys, periods = zip(*(line.split() for line in charged.all())) if charged.all() else ((), ())
+        assert len(periods) == len(set(periods)), f"a period was charged twice: {periods}"
+        assert not outcomes(journal, "called off", "charge") & set(keys), "a charge was called off, and made all the same"
+        assert outcomes(journal, "done", "charge") <= set(keys), "a charge is noted as done, and was never made"
+
+    due = lambda message: bill(opened(), "S", int(message.id.split("-")[1]), bank)  # noqa: E731
+
+    def resume(message):
+        try:
+            opened().tell("S", "subscription", "resume")
+        except Unfinished:
+            pass  # there is a charge to finish first
+
+    return [due, due, lambda message: cancel(opened(), "S"), resume], rule
+
+
+def agent_killed(world):
+    opened, done = opener(world, "agent", performs={"perform"}), Notes(world.folder / "done.db")
+
+    def work(message):
+        return guarded(opened(), "A", 100, 7, 10, lambda action: done.add("done"))
+
+    def confirm(message):
+        answer = work(message)
+        if answer[0] == "ask_person":
+            opened().tell("A", None, f"confirm {answer[1]}")
+
+    def rule():
+        journal, times = opened(), len(done.all())
+        finished, stuck = len(outcomes(journal, "done", "perform")), len(journal.undone()) + len(journal.overtaken())
+        assert finished <= times <= finished + stuck, f"done {times} times, {finished} noted, {stuck} for a person to look at"
+
+    return [work, confirm, confirm, lambda message: stop(opened(), "A")], rule
+
+
 def stock_taken(world, limit):
     opened = opener(world, "stock")
     return lambda: opened().tell("S", f"stock {limit}", "take 1").effect[0] == "given"
@@ -605,6 +782,8 @@ def look_further(full):
             ("refund host, by kill -9", lambda: check_rule(refund_killed({"send_back"}), **killed)),
             ("approval host, by kill -9", lambda: check_rule(action_killed, **killed)),
             ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
+            ("subscription host, by kill -9", lambda: check_rule(bills_killed, **killed)),
+            ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
             ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
         ]:
             report = check()
@@ -645,6 +824,12 @@ def main():
         print(f"[ok] refund host: killed at each of {crash_refunds(folder)} points, and the bank is never asked twice")
         print(f"[ok] order host: killed at each of {crash_orders(folder)} points, and no effect is lost or doubled")
         print(f"[ok] approval host: killed at each of {crash_actions(folder)} points, and a person sees what may be half done")
+        print(f"[ok] subscription host: killed at each of {crash_bills(folder)} points, and each period is charged once")
+        cancelled(folder)
+        print("[ok] subscription host: a cancellation calls off what hasn't begun, and nothing is charged again")
+        print(f"[ok] agent host: killed at each of {crash_agents(folder)} points, and a person sees what may be half done")
+        stopped(folder, 100)
+        print("[ok] agent host: 100 races with a stop, and nothing begins after it")
         settled(folder)
         print("[ok] refund host: a person settles a try while a worker is at it, and no money leaves unseen")
         race(folder, 300)

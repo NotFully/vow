@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Four hosts, for the refund, order, job and approval cores, with a fake bank, a fake ticket shop and some work.
+"""Six hosts, for the refund, order, subscription, job, approval and agent cores, with a fake bank, shop and some work.
 
 They show the ways to survive a crash between deciding on an effect and performing it:
 - The other side doesn't know a repeated call: never repeat it, and let a person look, as `refund` does.
-- It takes an idempotency key: perform the effect again under its key, before anything newer, as `order` does.
+- It takes an idempotency key: perform the effect again under its key, before anything newer, as `order` and `bill` do.
 - It is work that may be done again: count the try as failed, and let the core decide on another, as `work` does.
-- It can't be repeated and somebody may forbid it until the last moment: begin it once, as `act` does.
+- It can't be repeated and somebody may forbid it until the last moment: begin it once, as `act` and `guarded` do.
 """
 import pathlib
 import tempfile
@@ -60,11 +60,31 @@ def order(journal, name, due, command, source, shop):
     `shop(name, effect, key)` says whether it did it, and knows a repeated call by its key. If it can't tell, it
     raises an error, and the effect is performed again later.
     """
+    return handle(journal, name, f"order {due}", command, source, shop)
+
+
+def bill(journal, name, period, bank):
+    """Charges this period of a subscription, once. The scheduler may call it again, late, or from many workers.
+
+    `bank(name, effect, key)` is like the `shop` of `order`: the effect is ("charge", period), and it knows a repeated
+    call by its key. Run `catch_up` for this journal too. A charge that the bank declines is in `journal.declined()`.
+    """
+    return handle(journal, name, "subscription", f"due {period}", None, bank)
+
+
+def cancel(journal, name):
+    """Cancels a subscription. A charge that hasn't begun is called off. The answer is what had begun by then: it may
+    have been charged or may still be, it isn't repeated, and a person has to look."""
+    journal.finish(journal.tell(name, "subscription", "cancel", overtakes="cancelled"))
+    return journal.overtaken(name)
+
+
+def handle(journal, name, start, command, source, shop):
     while True:
         for decision in journal.undone(name):
             perform(journal, decision, shop)
         try:
-            decision = journal.tell(name, f"order {due}", command, source)
+            decision = journal.tell(name, start, command, source)
         except Unfinished:
             continue  # another worker was faster, and hasn't finished
         return perform(journal, decision, shop) if decision.new else "seen before"
@@ -73,7 +93,7 @@ def order(journal, name, due, command, source, shop):
 def perform(journal, decision, shop):
     if not journal.begin(decision):
         return "called off"
-    asks_shop = decision.effect[0] in ("issue", "send_back", "review")
+    asks_shop = decision.effect[0] in ("issue", "send_back", "review", "charge")
     if asks_shop and not shop(decision.process, decision.effect, decision.key):
         journal.finish(decision, "declined")  # see Journal.declined: a person has to look
         return "declined"
@@ -136,6 +156,32 @@ def act(journal, name, do):
 def revoke(journal, name):
     """Calls the action off. The answer is what had begun by then, and may happen all the same."""
     journal.tell(name, "approval", "revoke", overtakes="revoked")
+    return journal.overtaken(name)
+
+
+def guarded(journal, name, budget, action, cost, do):
+    """Does a dangerous action of an agent, if a person has said yes to it. The answer is what to show: a question, a no,
+    or that it is done.
+
+    `action` is the number of the full text and arguments in a table of yours, and `do(action)` does just that. The
+    person's yes is `journal.tell(name, None, f"confirm {number}")`, and an agent must have no way to send it.
+    If this dies, the yes is used up, as in `act`. The journal needs `performs={"perform"}`.
+    """
+    start = journal.start(name, f"agent {budget}")  # a new budget is only for new agents
+    decision = journal.tell(name, start, f"act {action} {cost}")
+    if decision.effect[0] != "perform":
+        return decision.effect
+    if not journal.begin(decision):
+        return ("called off",)
+    do(action)
+    journal.finish(decision)
+    return ("done",)
+
+
+def stop(journal, name):
+    """Stops an agent for good, even one that hasn't started. The answer is what had begun by then, and may happen all
+    the same."""
+    journal.tell(name, journal.start(name, "agent 0"), "stop", overtakes="stopped")
     return journal.overtaken(name)
 
 
@@ -202,6 +248,31 @@ def main():
     print("deploy 42, after a yes:", *act(actions, "deploy 42", lambda: deployed.append(42)))
     print("deploy 42 again:", *act(actions, "deploy 42", lambda: deployed.append(42)))
     assert deployed == [42]
+
+    subscriptions, charged = Journal(pathlib.Path(folder.name) / "subscriptions.db", Core("subscription"), redo=True), {}
+
+    def card(name, effect, key):
+        charged.setdefault(key, effect[1])
+        return True
+
+    print("D1, period 1:", bill(subscriptions, "D1", 1, card))
+    print("D1, the scheduler fires again:", bill(subscriptions, "D1", 1, card))
+    subscriptions.tell("D1", None, "due 2")  # and the host dies before it asks the bank
+    print("D1, cancelled, and begun by then:", cancel(subscriptions, "D1"))
+    catch_up(subscriptions, card)
+    print("D1, period 3:", bill(subscriptions, "D1", 3, card))
+    assert list(charged.values()) == [1]
+
+    agents, table, ran = Journal(pathlib.Path(folder.name) / "agents.db", Core("agent"), False, performs={"perform"}), {7: "rm -r old"}, []
+    run = lambda: guarded(agents, "E1", 100, 7, 30, lambda action: ran.append(table[action]))  # noqa: E731
+    question = run()
+    print("E1 wants to run", repr(table[question[2]]) + ":", *question)
+    agents.tell("E1", None, f"confirm {question[1]}")
+    print("E1, after a yes:", *run())
+    print("E1 again:", *run())
+    print("E1, stopped, and begun by then:", stop(agents, "E1"))
+    print("E1, after the stop:", *run())
+    assert ran == ["rm -r old"]
 
 
 if __name__ == "__main__":
