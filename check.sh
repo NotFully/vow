@@ -10,7 +10,7 @@ for example in examples/*; do
 done
 python3 tests/test_programs.py
 python3 python/example_host.py
-python3 tests/test_hosts.py
+python3 tests/test_hosts.py "$@"
 python3 tests/test_check.py
 python3 tests/test_wire.py
 python3 tests/test_log.py
