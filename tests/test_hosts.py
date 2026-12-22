@@ -329,11 +329,12 @@ def interrupted(folder):
         time.sleep(0.005)
         signal.setitimer(signal.ITIMER_REAL, 0.001 + i / 1000)
         try:
-            waiting.tell("A", "approval", "run")
-        except Timeout:
+            try:
+                waiting.tell("A", "approval", "run")
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+        except Timeout:  # it can also ring just before it is turned off
             pass
-        finally:
-            signal.setitimer(signal.ITIMER_REAL, 0)
         os.waitpid(holder, 0)
         assert not waiting.db.in_transaction
         other.tell("A", "approval", "run")

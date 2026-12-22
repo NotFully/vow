@@ -357,6 +357,11 @@ A lease that is shorter than the work lets a second worker in. To test that, say
 
 The last four work for every check. They return a report, such as `540 runs, 616 crashes, 526 times it was done or given out`. If these numbers are small, your code mostly waits. Give it more `seconds`, and shorter timeouts for its locks. `report.files` names the files where workers were stopped, and `report.errors` counts the times your code ended with an error of its own. If it never ends normally after the work, or never calls `work`, the check stops with an error, since then nothing was checked.
 
+Nothing found, but was it looked for? The report answers that:
+
+- `report.complete` says whether a worker was stopped once at every place of your code, one after the other. If the time ran out before that, you get a warning, `TooFewRuns`. It names the first few lines where nobody was stopped. To make it an error, use `pytest -W error::vow_check.TooFewRuns`. If the check is meant to be short, silence it with `ignore` instead of `error`.
+- `report.missed` lists these lines, such as `shop.py:12`, in the functions that workers came to. If the check was complete, then no worker ever got there: mostly an `except` or an `if` that never came up. The checker says nothing about them. A function that nobody called isn't in the list.
+
 When `deliver` returns without doing the work, the checker takes that as "not now": the queue may bring the message again. If your queue forgets a message once the handler returns, that is how a job gets lost, and `must_finish` doesn't see it.
 
 ## What it can't see

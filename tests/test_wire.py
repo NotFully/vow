@@ -15,11 +15,12 @@ import socketserver
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
-from vow_check import Broken, check_handler  # noqa: E402
+from vow_check import Broken, TooFewRuns, check_handler  # noqa: E402
 
 ME = [sys.modules[__name__]]
 SECONDS = 4
@@ -317,6 +318,7 @@ if hasattr(os, "fork"):
 
 
 def main():
+    warnings.simplefilter("ignore", TooFewRuns)  # these checks are short
     for name, check, make in WRONG:
         report = check(functools.partial(make, through=False), watch=ME, seconds=SECONDS / 2)
         assert not report.cuts, report

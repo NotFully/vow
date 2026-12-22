@@ -7,7 +7,9 @@ import linecache
 import os
 import random
 import re
+import sys
 import time
+import warnings
 
 from .book import Book, proved, settle
 from .explore import Crash, Explorer, Hung, SharedWorld, World, where_from
@@ -30,9 +32,16 @@ class Broken(AssertionError):
     """Your code did what the proved core forbids. The text tells how."""
 
 
-class Report(collections.namedtuple("Report", "runs acts crashes proved errors files judge cuts", defaults=[None, 0])):
+class TooFewRuns(UserWarning):
+    """The check ended before it had stopped a worker once at every place, so "nothing found" says little."""
+
+
+class Report(collections.namedtuple("Report", "runs acts crashes proved errors files judge cuts missed complete",
+                                    defaults=[None, 0, (), True])):
     """What the checker did. `errors` counts the times your code ended with an error of its own, and `files` are those
-    where workers were stopped. `judge` is set if that was your own rule. `cuts` counts the connections that were cut."""
+    where workers were stopped. `judge` is set if that was your own rule. `cuts` counts the connections that were cut.
+    `missed` are the lines, such as "shop.py:12", of the functions that workers came to, where nobody was ever stopped.
+    `complete` says whether a worker was stopped once at every place that it came to, one after the other."""
 
     def __str__(self):
         judge = self.judge or ("the proved core" if self.proved else "the plain model (tested against the proved core)")
@@ -60,20 +69,25 @@ class Plan(collections.namedtuple("Plan", "story what stop then", defaults=[0]))
 
 
 WAYS = ("waits", "dies", "passes")
+STOPS = 199  # of one worker, that are tried one after the other
 
 
-def plans(tried):
+def plans(tried, complete):
     """In each story, every place to stop the first worker, one after the other. Then some places to stop both.
-    `tried` holds the last run, which says whether there was such a place, and whether there is a wire to cut."""
+    `tried` holds the last run, which says whether there was such a place, and whether there is a wire to cut.
+    `complete` gets a yes or no when the first story is over."""
     yield Plan(0, WAYS[0], 1)
     for story in itertools.count():
-        most = 0
+        most, whole = 0, True
         for what in CUTS + WAYS if tried[-1].world._cutter.proxies else WAYS:
-            for stop in range(1, 200):
+            for stop in range(1, STOPS + 1):
                 yield Plan(story, what, stop)
                 if not tried[-1].reached:
                     break
                 most = max(most, stop if what in WAYS else 0)
+            else:
+                whole = False  # there are more places than that
+        complete.append(whole)
         r = random.Random(story)
         for _ in range(min(most * most, 20)):
             yield Plan(story, r.choice(WAYS), r.randint(1, most), r.randint(1, most))
@@ -132,7 +146,7 @@ def explore(new_book, make, drive, runs, seconds, seed, watch, workers, act="cal
 def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, act, judge, processes):
     __tracebackhide__ = True  # pytest shows the story, and not our code
     began = time.monotonic()
-    done, worst, first, until, stuck, tried = [], None, None, None, [], []
+    done, worst, first, until, stuck, tried, complete = [], None, None, None, [], [], []
 
     def same_again(number):
         """Whether the seed shows a bug a second time. It may not, if it was a matter of milliseconds."""
@@ -148,7 +162,7 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
     if isinstance(seed, str):
         seed = Plan.read(seed)
     # Half of the runs go through the places one after the other, and half are up to chance.
-    each = itertools.chain.from_iterable(zip(itertools.count(), plans(tried)))
+    each = itertools.chain.from_iterable(zip(itertools.count(), plans(tried, complete)))
     for number in [seed] if seed is not None else itertools.islice(each, runs):
         now = time.monotonic()
         if (done or stuck) and (now - began > seconds or until and now > until):
@@ -194,8 +208,30 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
     files = sorted({os.path.basename(file) for run in done for file in run.explorer.files})
     if done and not files:
         raise RuntimeError("workers never came to a line of your code. Pass `watch` with the modules that hold it")
+    missed = _missed(done)
+    whole = seed is not None or complete[:1] == [True]
+    if not whole:
+        _warn(len(done), time.monotonic() - began, missed, bool(complete))
     return Report(len(done), sum(run.acts for run in done), sum(run.crashes for run in done), by_proof,
-                  sum(run.errors for run in done), files, judge, sum(run.cutter.cuts for run in done))
+                  sum(run.errors for run in done), files, judge, sum(run.cutter.cuts for run in done),
+                  [f"{os.path.basename(file)}:{line}" for file, line in missed], whole)
+
+
+def _missed(runs):
+    return sorted(set().union(*(run.explorer.places for run in runs)) - set().union(*(run.explorer.stopped for run in runs)))
+
+
+def _warn(runs, seconds, missed, too_long):
+    why = (f"your code has more than {STOPS} places to stop a worker, and only the first {STOPS} were tried one after the other"
+           if too_long else f"{runs} runs in {seconds:.2g} seconds were too few to stop a worker once at every place of your code")
+    where = "".join(f"\n  {_place(place)}" for place in missed[:5])
+    more = f"\n  and {len(missed) - 5} more, see `report.missed`" if len(missed) > 5 else ""
+    advice = "Check smaller parts of it" if too_long else "Give it more `seconds` or `runs`"
+    level, frame, mine = 1, sys._getframe(), os.path.dirname(__file__)
+    while frame and os.path.dirname(frame.f_code.co_filename) == mine:  # the line of the test, and not ours
+        level, frame = level + 1, frame.f_back
+    warnings.warn(f"nothing was found, but {why}. {advice}." + (f" Nobody was stopped at:{where}{more}" if where else ""),
+                  TooFewRuns, stacklevel=level)
 
 
 def _last_error(runs):

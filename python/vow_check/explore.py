@@ -6,6 +6,7 @@ when the explorer says so. So only one of them runs at a time, unless one waits 
 import ast
 import asyncio
 import ctypes
+import dis
 import functools
 import gc
 import inspect
@@ -35,6 +36,7 @@ ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
 QUERIES = {"execute", "executemany", "executescript", "commit", "sendall"}  # what a database or its client calls in C
 GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
+NAP = 2  # seconds more for those who only sleep, such as a client that waits before it asks again
 
 
 class Crash(BaseException):
@@ -89,6 +91,13 @@ def headers_of_with(file):
         return frozenset()
     found = [node for node in ast.walk(tree) if isinstance(node, (ast.With, ast.AsyncWith))]
     return frozenset(line for node in found for line in range(node.lineno, max(node.body[0].lineno, node.lineno + 1)))
+
+
+@functools.lru_cache(maxsize=None)
+def places_in(code):
+    """The lines of a function, except its `def`, where nobody can be stopped."""
+    lines = {line for _, line in dis.findlinestarts(code) if line}
+    return frozenset((code.co_filename, line) for line in lines - {code.co_firstlineno} or lines)
 
 
 def in_memory():
@@ -174,9 +183,14 @@ class Worker:
         self.go.release()
 
     def awaits(self):
-        """Whether its event loop has nothing to do but wait."""
+        """What its event loop waits for: "a timer", as in `asyncio.sleep`, "a connection", or "nothing" that can still
+        come. None if it doesn't wait. The loop itself always listens to one socket of its own."""
         frame = sys._current_frames().get(self.thread.ident)
-        return bool(frame) and frame.f_globals.get("__name__") == "selectors"
+        if not frame or frame.f_globals.get("__name__") != "selectors" or not frame.f_back:
+            return None
+        if frame.f_back.f_locals.get("timeout", 0) is not None:
+            return "a timer"
+        return "a connection" if len(frame.f_locals["self"].get_map() or ()) > 1 else "nothing"
 
     # The rest of this class runs in the worker's own thread.
     def _run(self):
@@ -220,6 +234,7 @@ class Worker:
     def _trace(self, frame, event, _argument):
         if self.dead or not self.explorer.watched(frame.f_code.co_filename):
             return None
+        self.explorer.places |= places_in(frame.f_code)
         return self._line
 
     def _line(self, frame, event, _argument):
@@ -249,6 +264,7 @@ class Worker:
                 raise Crash
             return
         if not self.ending:
+            self.explorer.stopped.add(self.place)
             self._say("paused")
             self._wait()
             self.ending = {"stop": Stopped, "die": Crash}.get(self.order)
@@ -310,13 +326,16 @@ class Process(Worker):
     def hear(self):
         """Takes in what the process says."""
         try:
-            state, self.place, files, seen, result, error = self.pipe.recv()
+            state, self.place, files, places, seen, result, error = self.pipe.recv()
         except (EOFError, OSError):
             code = self.kill()
             how = f"signal {-code}" if code and code < 0 else f"exit code {code}"
             self.on_error(_error("ProcessEnded", f"the process ended by itself, with {how}", False))
             return
         self.explorer.files |= files
+        self.explorer.places |= places
+        if state == "paused":
+            self.explorer.stopped.add(self.place)
         if seen:
             self.explorer.world._seen.setdefault(self, set()).update(seen)
         self.state = state
@@ -337,6 +356,7 @@ class Process(Worker):
             asyncio._set_running_loop(None)  # the parent's, if the test itself is async
             self.explorer.world._seen.clear()
             self.explorer.files.clear()
+            self.explorer.places.clear()
             self._wait()
             result = error = None
             try:
@@ -362,7 +382,9 @@ class Process(Worker):
 
     def _say(self, state, result=None, error=None):
         seen = self.explorer.world._seen
-        self.pipe.send((state, self.place, self.explorer.files, set().union(*list(seen.values())), result, error))
+        self.pipe.send((state, self.place, self.explorer.files, self.explorer.places,
+                        set().union(*list(seen.values())), result, error))
+        self.explorer.places.clear()
         seen.clear()
 
     def _wait(self):
@@ -391,6 +413,7 @@ class Explorer:
         self.stops = self.random.choice([0.05, 0.2, 0.5])
         self.news, self.live, self.count = queue.Queue(), [], 0
         self.lock, self.events, self.last, self.died, self.files = threading.Lock(), [], None, False, set()
+        self.places, self.stopped = set(), set()  # the lines of the functions that workers came to, and where they were stopped
         self.other_loop = None
         self.hot, self.salt = {}, None  # with a salt, this run stops at some lines each time that somebody comes there
         self.at_work = set()  # those who are inside the work: they go first, and the clock waits for them
@@ -505,10 +528,13 @@ class Explorer:
                     if worker.state == "running" and worker not in told:
                         told.add(worker)
                         worker.stop()
-                if time.monotonic() > quiet:
+                if time.monotonic() > quiet and self.live and not self.waiting():
                     if order == "stop":
                         return
-                    if any(worker.awaits() for worker in self.live):
+                    awaited = {worker.awaits() for worker in self.live}
+                    if "a timer" in awaited and time.monotonic() < quiet + NAP:
+                        continue
+                    if "nothing" in awaited:
                         self.died = True
                         raise RuntimeError(OWN_LOOP + "One of them awaits something that never came")
                     self.died = True  # so nobody waits as long for them again

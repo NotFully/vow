@@ -31,7 +31,7 @@ jobs:
           "$RUNNER_TEMP/clients/bin/pip" -q install "psycopg[binary]==3.3.10" asyncpg==0.32.0 redis==8.2.1
           "$RUNNER_TEMP/clients/bin/python" -W error tests/test_wire.py -v
   macos:
-    runs-on: macos-15
+    runs-on: macos-15-intel  # the queue for arm64 can be so long that GitHub gives up
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

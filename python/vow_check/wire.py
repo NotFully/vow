@@ -12,6 +12,7 @@ import threading
 CUTS = ("unanswered", "unsent")
 CHUNK = 65536
 QUIET = 0.002  # a client that sends nothing for so long has finished its request
+GOODBYES = (b"X\0\0\0\4", b"\1\0\0\0\1")  # the last words to Postgres and to MySQL, which nobody answers
 
 
 class Address(str):
@@ -155,7 +156,10 @@ class _Link:
         return rest
 
     def _ask(self, data):
-        """A request is all that comes until the next answer."""
+        """A request is all that comes until the next answer. A goodbye isn't one: it may come late, when the requests
+        of the next worker are already counted, and then a seed would not mean the same run every time."""
+        if not self.asked and data in GOODBYES:
+            return False
         if not self.asked:
             self.request = _words(data)
             self.fate, self.asked = self.proxy.cutter.decide(self.request), True
