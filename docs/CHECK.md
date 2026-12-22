@@ -8,7 +8,7 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [A library you rely on](#a-library-you-rely-on) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
@@ -396,6 +396,35 @@ monkeypatch.setattr(mailer.time, "time", world.clock)          # if it doesn't
 `world.sleep` waits on that clock, and not for real. Pauses between retries go faster with it, and a sleep of more than 30 real seconds looks like a hang. If code polls with `time.sleep`, few runs fit into the time. But each `world.sleep` moves the clock for everybody, so somebody who polls long enough outlasts the lease of a worker who is still at it.
 
 A lease that is shorter than the work lets a second worker in. To test that, say how many seconds the work can take: `check_job(make, work_takes=600)`. If a thread of yours renews the lease, leave `work_takes` out, since it can't keep up with this clock.
+
+## A library you rely on
+
+Your code may be right and still break because of a lock or a queue that it uses. By default, workers stop only in your own files, so put the library in `watch` too:
+
+```python
+import diskcache, sys
+from vow_check import check_job
+
+def test_only_one_gets_past_the_lock(monkeypatch):
+    def make(world):
+        monkeypatch.setattr("time.time", world.clock)     # so that locks of dead workers expire
+        cache = diskcache.Cache(str(world.folder / "cache"), eviction_policy="none")
+
+        def deliver(message, work):
+            with diskcache.Lock(cache, "report", expire=600):
+                if "sent" not in cache:
+                    work()
+                    cache["sent"] = True
+
+        return deliver
+
+    check_job(make, watch=[sys.modules[__name__], diskcache], seconds=60)
+```
+
+- A library has many lines, so give the check more `seconds`. The warning about lines where nobody was stopped is normal here.
+- First read what the library promises. Many are made for the threads of one process that share one object. If each worker opens an object of its own, you are checking something else.
+- A lock that belongs to a process, such as `fcntl` or `filelock`, needs [`processes=True`](#real-processes). With threads, a dead worker would keep it.
+- Redis has its own clock, which the checker can't move, so the lock of a dead worker stays for its full real time. Give the lock a short time, or use `check_handler` or `check_rule` with `crashes=False`.
 
 ## Options
 

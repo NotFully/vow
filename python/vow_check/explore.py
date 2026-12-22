@@ -111,6 +111,23 @@ def in_memory():
     return None
 
 
+def lower_the_flag():
+    """`stop` raises a flag for the whole program, and only a thread that takes its exception lowers it. One that waits
+    for a lock never does, and in Python 3.11 every traced call then spins forever. So another thread takes one."""
+    def take():
+        try:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(threading.get_ident()), ctypes.py_object(Stopped))
+            for _ in range(1000):
+                pass
+        except Stopped:
+            pass
+
+    if sys.version_info[:2] == (3, 11):
+        thread = threading.Thread(target=take, name="vow-check flag", daemon=True)
+        thread.start()
+        thread.join()
+
+
 class World:
     """What outlives a worker: a clock that the explorer moves, and an empty folder for a database or files."""
 
@@ -503,7 +520,8 @@ class Explorer:
 
     def finish(self, order="go", until=lambda: False):
         """Lets everybody end. Code that polls for a lease of a dead worker gets an hour of the clock at each of its
-        later stops, so that the lease ends; code that still doesn't end hangs. No connection is cut any more."""
+        later stops, so that the lease ends. Code that still doesn't end then runs without stops, and hangs if that takes
+        too long. No connection is cut any more."""
         self.world._cutter.active = False
         if self.processes and order == "stop":
             for worker in self.live:
@@ -516,8 +534,7 @@ class Explorer:
             if ready:
                 turns += 1
                 if turns > 2 * POLLS:
-                    self.died = True
-                    raise Hung(ready[0].place)
+                    self.stops, self.salt = 0, None  # it may just be long, so let it run: only a clock tells it from a hang
                 if turns > POLLS and not self.at_work & set(self.live):
                     self.world.now += 3600
                 self.resume(ready[0], order)
@@ -528,6 +545,8 @@ class Explorer:
                     if worker.state == "running" and worker not in told:
                         told.add(worker)
                         worker.stop()
+                if told:
+                    lower_the_flag()
                 if time.monotonic() > quiet and self.live and not self.waiting():
                     if order == "stop":
                         return

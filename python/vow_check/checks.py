@@ -192,7 +192,7 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
     # The plain model decided during the runs, to stop them in time. Now the proved core has the last word on each.
     by_proof = settle(book for run in done for book in run.books)
     if len(stuck) > len(done):
-        raise RuntimeError(f"most runs came to nothing: workers wait for one that died, at {_place(stuck[0])}")
+        raise RuntimeError(f"most runs came to nothing: workers wait for one that died, or never end, at {_place(stuck[0])}")
     if worst:
         raise Broken(_story(worst))
     if any(run.returns for run in done) and not any(run.returned for run in done):
