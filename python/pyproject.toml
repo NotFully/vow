@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vow-check"
-version = "0.2.0"
+version = "0.3.0"
 description = "Finds out whether your code survives crashes, repeats and races. You write no rules, and for money and bookings a formally proved program is the judge"
 readme = "README.md"
 requires-python = ">=3.9"
