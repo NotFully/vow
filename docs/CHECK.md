@@ -106,7 +106,7 @@ To see it again, pass seed=125
 - `message.delivery` is new each time, like the receipt handle of SQS.
 - `work` takes any arguments, and may raise `WorkFailed`, as a call to a bank can. If `deliver` is `async`, then so is `work`.
 - If your code finds its client in a global, put `work` there: `monkeypatch.setattr(mailer, "send", work)` inside `deliver` is fine.
-- `world.folder` is an empty folder, new for each run. For Postgres or Redis, empty your tables in `make`.
+- `world.folder` is an empty folder, new for each run. On Linux it is in memory if there is room, since disks are slow at making databases. Set `TMPDIR` to have it elsewhere. For Postgres or Redis, empty your tables in `make`.
 
 ## What there is only so much of
 
