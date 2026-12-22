@@ -10,14 +10,23 @@ Ein `vow`-Kern entscheidet nur. Dein Dienst, der Host, speichert die Befehle, fr
 
 **3. Benenne die Quelle jedes eingehenden Befehls** und speichere ihn nur einmal: die ID eines Webhooks, mit der Art des Absenders davor, damit kein Absender den Namen eines anderen verbraucht. Dass ein Befehl schon einmal kam, heißt nicht, dass seine Aktion ausgeführt wurde.
 
+Dieselbe Nachricht kann noch einmal kommen, während ihre erste Zustellung noch in Arbeit ist. Wenn deine Sperre nur fragt: „Hält sie dieselbe Nachricht?“, machen beide weiter, und ein bezahlter Aufruf geht zweimal hinaus. Eine Sperre gehört einem Worker und nicht einer Nachricht. Der Kern `job` macht es richtig:
+
+```python
+jobs.tell("message 42", "job 3", "next").effect  # ("run", 1): the first delivery makes the paid call
+jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message again, meanwhile
+```
+
 **4. Lege fest, was ein Absturz zwischen Entscheiden und Ausführen bedeutet.** Es gibt vier Fälle:
 
 | Die Aktion | Nach einem Absturz | Beispiel |
 |---|---|---|
 | Die Gegenseite erkennt einen wiederholten Aufruf nicht | Nie wiederholen. Lass einen Menschen nachsehen. | `refund` |
-| Ein kurzer Aufruf mit Idempotenzschlüssel | Mit demselben Schlüssel wiederholen, vor allem Neueren und bevor der Schlüssel abläuft | `order` |
+| Ein kurzer Aufruf mit Idempotenzschlüssel | Mit demselben Schlüssel wiederholen, vor allem Neueren und bevor der Schlüssel abläuft | `order`, `bill` |
 | Arbeit, die dauert und noch einmal gemacht werden darf | Sag dem Kern, dass der Versuch gescheitert ist, und lass ihn über den nächsten entscheiden | `work` |
-| Eine Aktion, die sich nicht wiederholen lässt und bis zum letzten Moment verboten werden kann | Einmal beginnen und nie wieder. Lass einen Menschen nachsehen. | `act` |
+| Eine Aktion, die sich nicht wiederholen lässt und bis zum letzten Moment verboten werden kann | Einmal beginnen und nie wieder. Lass einen Menschen nachsehen. | `act`, `guarded` |
+
+**Keine Antwort heißt nicht, dass nichts geschehen ist.** Ein Timeout oder eine abgebrochene Verbindung kann kommen, nachdem das Geld schon weg ist. Behandle das wie einen Absturz, nach derselben Zeile der Tabelle. Nur ein klares Nein der Gegenseite ist ein Nein.
 
 Behandle Arbeit nie wie einen kurzen Aufruf. Ein Auftrag, der seinen Worker umbringt, würde immer wieder als derselbe Versuch starten, und sein Limit wäre bedeutungslos.
 
@@ -38,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung, eine Bestellung und eine Freigabe.
+Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung, eine Bestellung, ein Abonnement, eine Freigabe und einen Agenten.
 
 ```python
 def work(journal, name, limit, do, lease):

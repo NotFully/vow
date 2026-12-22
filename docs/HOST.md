@@ -10,14 +10,23 @@ A `vow` core only decides. Your service, the host, stores the commands, asks the
 
 **3. Name the source of each incoming command**, and store it once: the id of a webhook, with the kind of sender in front, so that one sender can't use up the name of another. That it came before doesn't mean that its effect was performed.
 
+The same message can come again while its first delivery is still at work. If your claim on it asks only "is it held by this same message?", both go on, and a paid call goes out twice. A claim belongs to one worker, and not to a message. The `job` core has it right:
+
+```python
+jobs.tell("message 42", "job 3", "next").effect  # ("run", 1): the first delivery makes the paid call
+jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message again, meanwhile
+```
+
 **4. Decide what a crash between deciding and performing means.** There are four cases:
 
 | The effect | After a crash | Example |
 |---|---|---|
 | The other side doesn't know a repeated call | Never repeat it. Let a person look. | `refund` |
-| A short call with an idempotency key | Repeat it under the same key, before anything newer and before the key expires | `order` |
+| A short call with an idempotency key | Repeat it under the same key, before anything newer and before the key expires | `order`, `bill` |
 | Work that takes time and may be done again | Tell the core that the try has failed, and let it decide on another | `work` |
-| An action that can't be repeated, and that somebody may forbid until the last moment | Begin it once, and never again. Let a person look. | `act` |
+| An action that can't be repeated, and that somebody may forbid until the last moment | Begin it once, and never again. Let a person look. | `act`, `guarded` |
+
+**No answer doesn't mean that it didn't happen.** A timeout or a cut connection may come after the money has left. Treat it like a crash, by the same row of the table. Only a clear no from the other side is a no.
 
 Never treat work like a short call. A job that kills its worker would start again and again as the same try, and its limit would mean nothing.
 
@@ -38,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-This is the whole host of a job, from [`example_host.py`](../python/example_host.py). Hosts for a refund, an order and an approval are beside it.
+This is the whole host of a job, from [`example_host.py`](../python/example_host.py). Hosts for a refund, an order, a subscription, an approval and an agent are beside it.
 
 ```python
 def work(journal, name, limit, do, lease):

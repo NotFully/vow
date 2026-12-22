@@ -10,14 +10,23 @@ Um núcleo de `vow` só decide. O seu serviço, o host, guarda os comandos, perg
 
 **3. Informe a origem de cada comando que chega** e guarde-o uma única vez: o id de um webhook, com o tipo de remetente na frente, para que um remetente não gaste o nome de outro. Já ter chegado antes não quer dizer que o efeito foi executado.
 
+A mesma mensagem pode chegar de novo enquanto a primeira entrega ainda está em andamento. Se a sua reserva só pergunta "quem a segura é esta mesma mensagem?", as duas seguem, e uma chamada paga sai duas vezes. Uma reserva pertence a um worker, e não a uma mensagem. O núcleo `job` faz isso certo:
+
+```python
+jobs.tell("message 42", "job 3", "next").effect  # ("run", 1): the first delivery makes the paid call
+jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message again, meanwhile
+```
+
 **4. Decida o que significa uma queda entre decidir e executar.** Há quatro casos:
 
 | O efeito | Depois de uma queda | Exemplo |
 |---|---|---|
 | O outro lado não reconhece uma chamada repetida | Nunca repita. Deixe uma pessoa verificar. | `refund` |
-| Uma chamada curta com chave de idempotência | Repita com a mesma chave, antes de qualquer outro mais novo e antes que a chave expire | `order` |
+| Uma chamada curta com chave de idempotência | Repita com a mesma chave, antes de qualquer outro mais novo e antes que a chave expire | `order`, `bill` |
 | Um trabalho que leva tempo e pode ser refeito | Diga ao núcleo que a tentativa falhou e deixe que ele decida sobre outra | `work` |
-| Uma ação que não pode ser repetida e que alguém pode proibir até o último momento | Comece uma vez e nunca mais. Deixe uma pessoa verificar. | `act` |
+| Uma ação que não pode ser repetida e que alguém pode proibir até o último momento | Comece uma vez e nunca mais. Deixe uma pessoa verificar. | `act`, `guarded` |
+
+**Não ter resposta não significa que nada aconteceu.** Um timeout ou uma conexão cortada pode vir depois que o dinheiro já saiu. Trate isso como uma queda, pela mesma linha da tabela. Só um não claro do outro lado é um não.
 
 Nunca trate um trabalho como uma chamada curta. Uma tarefa que mata o seu worker começaria de novo e de novo como a mesma tentativa, e o limite não significaria nada.
 
@@ -38,7 +47,7 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-Este é o host completo de uma tarefa, tirado de [`example_host.py`](../python/example_host.py). Ao lado dele estão os de um reembolso, de um pedido e de uma aprovação.
+Este é o host completo de uma tarefa, tirado de [`example_host.py`](../python/example_host.py). Ao lado dele estão os de um reembolso, de um pedido, de uma assinatura, de uma aprovação e de um agente.
 
 ```python
 def work(journal, name, limit, do, lease):

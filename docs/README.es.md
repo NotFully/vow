@@ -323,7 +323,7 @@ En la segunda llamada, el host, que es tu servicio, se cayó después de `send_b
 
 Tu propio proceso funciona igual: compílalo y escribe `Core("promo").decide("coupon 2", ["use"])`. Las palabras son las de su `src/host.rt`.
 
-**El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido, una tarea y una aprobación.
+**El núcleo solo es tan bueno como el host que lo rodea**, y ahí es donde suelen estar los fallos. Lee [las reglas para hosts](HOST.es.md) antes de escribir uno. [`vow_journal.py`](../python/vow_journal.py) cumple la mayoría por ti, y [`example_host.py`](../python/example_host.py) contiene hosts completos para un reembolso, un pedido, una suscripción, una tarea, una aprobación y un agente.
 
 ## Compilar con Bazel
 
