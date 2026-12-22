@@ -2,8 +2,12 @@
 """Kills the example hosts at every point, races them and lets the other side fail, and counts the money.
 
 vow-check then looks for what these tests didn't think of, and takes longer with --full.
+
+The journal is in SQLite, or in Postgres if VOW_POSTGRES names one, such as postgres:secret@localhost:5432/postgres.
+Each file is a schema there, and all schemas that begin with vow_test_ are dropped!
 """
 import collections
+import hashlib
 import os
 import pathlib
 import random
@@ -26,6 +30,38 @@ from vow_journal import Journal, Unfinished  # noqa: E402
 
 
 SECONDS = 60  # with --full, for each check
+POSTGRES = os.environ.get("VOW_POSTGRES")
+JOURNALS = [vow_journal]
+if POSTGRES:
+    import psycopg
+    import vow_postgres
+
+    JOURNALS.append(vow_postgres)
+
+    def connect(schema="public", address=None):
+        who, _, there = POSTGRES.rpartition("@")
+        url = f"postgresql://{who}@{address or there.partition('/')[0]}/{there.partition('/')[2]}"
+        return psycopg.connect(url, autocommit=True, options=f"-c search_path={schema}")
+
+    def schema_of(path):
+        return "vow_test_" + hashlib.sha256(str(path).encode()).hexdigest()[:16]
+
+    def drop_all():
+        with connect() as db:
+            for (name,) in db.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'vow\\_test\\_%'").fetchall():
+                db.execute(f"DROP SCHEMA {name} CASCADE")
+
+    class Journal(vow_postgres.PostgresJournal):  # noqa: F811
+        """Takes a path, like the journal in SQLite, so that every test below can run on both."""
+
+        def __init__(self, path, *words, **more):
+            db = connect(schema_of(path))
+            if db.execute("SELECT to_regnamespace(%s)", (schema_of(path),)).fetchone() == (None,):
+                try:
+                    db.execute(f"CREATE SCHEMA {schema_of(path)}")
+                except (psycopg.errors.DuplicateSchema, psycopg.errors.UniqueViolation):
+                    pass  # another worker was faster
+            super().__init__(db, *words, **more)
 
 
 class Crash(BaseException):
@@ -516,6 +552,18 @@ def late_worker(folder):
     assert work(journal, "J", 9, do, lease=60) == ("finished",) and tries == [1, 2]  # and the new limit does no harm
 
 
+def hold(path):
+    """Holds the lock of process A for a moment."""
+    if POSTGRES:
+        db = connect(schema_of(path))
+        db.execute("BEGIN")
+        db.execute("SELECT 1 FROM vow_processes WHERE name = 'A' FOR UPDATE")
+    else:
+        db = sqlite3.connect(path, isolation_level=None)
+        db.execute("BEGIN IMMEDIATE")
+    time.sleep(0.02)
+
+
 def interrupted(folder):
     """A signal while waiting for the lock doesn't leave the file locked."""
 
@@ -529,7 +577,7 @@ def interrupted(folder):
     waiting, other = Journal(path, Core("approval"), False), Journal(path, Core("approval"), False)
     signal.signal(signal.SIGALRM, ring)
     for i in range(30):
-        holder = fork(lambda: (sqlite3.connect(path, isolation_level=None).execute("BEGIN IMMEDIATE"), time.sleep(0.02)))
+        holder = fork(lambda: hold(path))
         time.sleep(0.005)
         signal.setitimer(signal.ITIMER_REAL, 0.001 + i / 1000)
         try:
@@ -540,7 +588,9 @@ def interrupted(folder):
         except Timeout:  # it can also ring just before it is turned off
             pass
         os.waitpid(holder, 0)
-        assert not waiting.db.in_transaction
+        if POSTGRES and waiting.db.closed:  # psycopg can't go on with a connection after every signal
+            waiting = Journal(path, Core("approval"), False)
+        assert not POSTGRES and not waiting.db.in_transaction or POSTGRES and waiting.db.info.transaction_status == 0
         other.tell("A", "approval", "run")
 
 
@@ -601,6 +651,71 @@ def older_files(folder):
             raise AssertionError(name)
         except ValueError:
             pass
+
+
+def only_postgres(folder):
+    def refused(open_journal):
+        try:
+            open_journal()
+            raise AssertionError
+        except ValueError:
+            pass
+
+    path = folder / "postgres.db"
+    children = [fork(lambda: Journal(path, Core("job"), False).tell("J", "job 3", "next")) for _ in range(8)]
+    [os.waitpid(child, 0) for child in children]
+    journal = Journal(path, Core("job"), False)
+    assert journal._run("SELECT count(*) FROM vow_commands").fetchone() == (8,)
+    print("[ok] Postgres: eight workers at once make the tables once")
+
+    raw = connect(schema_of(path))
+    raw.execute("SET synchronous_commit = off")
+    refused(lambda: vow_postgres.PostgresJournal(raw, Core("job"), False))
+    raw.execute("SET synchronous_commit = on")
+    raw.autocommit = False
+    refused(lambda: vow_postgres.PostgresJournal(raw, Core("job"), False))
+    raw.autocommit = True
+    mine = vow_postgres.PostgresJournal(raw, Core("job"), False)
+    raw.execute("BEGIN")
+    refused(lambda: mine.tell("J", None, "next"))
+    raw.execute("ROLLBACK")
+    raw.execute("SET default_transaction_isolation = 'serializable'")
+    raw.row_factory = psycopg.rows.dict_row
+    assert mine.tell("J", None, "next").effect == ("busy", 1)
+    print("[ok] Postgres: a connection that could lose or repeat a decision is refused")
+
+    # A slow core holds up its own process, and no other. A worker that falls silent is cut off.
+    journal.tell("K", "job 3", "next")
+    raw.execute("BEGIN")
+    raw.execute("SELECT 1 FROM vow_processes WHERE name = 'J' FOR UPDATE")
+    hasty = Journal(path, Core("job"), False, timeout=0.2)
+    assert hasty.tell("K", None, "next").effect == ("busy", 1)
+    try:
+        hasty.tell("J", None, "next")
+        raise AssertionError
+    except psycopg.errors.LockNotAvailable:
+        pass
+    raw.execute("ROLLBACK")
+    assert hasty.tell("J", None, "next").effect == ("busy", 1)
+
+    class Silent(Core):
+        def decide_many(self, histories, timeout=30):
+            time.sleep(0.6)
+            return super().decide_many(histories, timeout)
+
+    before = journal._run("SELECT count(*) FROM vow_commands").fetchone()
+    silent = Journal(path, Silent("job"), False, timeout=0.2)
+    try:
+        silent.tell("J", None, "next")
+        raise AssertionError
+    except psycopg.Error:
+        assert silent.db.closed
+    assert journal._run("SELECT count(*) FROM vow_commands").fetchone() == before
+    print("[ok] Postgres: a slow worker holds up only its own process, and not for ever")
+
+    journal._run("UPDATE vow_version SET version = 99")
+    refused(lambda: Journal(path, Core("job"), False))
+    print("[ok] Postgres: tables of another version are refused")
 
 
 def shared_file(folder):
@@ -772,7 +887,7 @@ class Unlocked(Journal):
 
 def look_further(full):
     """vow-check stops the workers at any line, brings messages again and lets time pass. The last two have to fail."""
-    options = {"watch": [example_host, vow_journal], "seconds": SECONDS if full else 10}
+    options = {"watch": [example_host, *JOURNALS], "seconds": SECONDS if full else 10}
     killed = options | {"processes": True}
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", TooFewRuns)  # a slow machine is no bug, so it is only printed
@@ -817,8 +932,11 @@ def main():
         print("[ok] journal: a signal while it waits leaves nothing locked")
         revoked(folder)
         print("[ok] approval host: a revocation calls off what hasn't begun, if the core agrees")
-        older_files(folder)
-        print("[ok] journal: files of other versions are refused")
+        if POSTGRES:
+            only_postgres(folder)
+        else:
+            older_files(folder)
+            print("[ok] journal: files of other versions are refused")
         shared_file(folder)
         print("[ok] journal: two cores in one file, and another version of a core")
         print(f"[ok] refund host: killed at each of {crash_refunds(folder)} points, and the bank is never asked twice")
@@ -841,6 +959,8 @@ def main():
         older_first(folder)
         print("[ok] order host: older effects first, and a declined one goes to a person", flush=True)
     look_further(sys.argv[1:] == ["--full"])
+    if POSTGRES:
+        drop_all()
 
 
 main()
