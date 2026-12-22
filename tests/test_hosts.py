@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Kills the example hosts at every point, races them and lets the other side fail, and counts the money."""
+"""Kills the example hosts at every point, races them and lets the other side fail, and counts the money.
+
+vow-check then looks for what these tests didn't think of, and takes longer with --full.
+"""
 import collections
 import os
 import pathlib
@@ -10,12 +13,19 @@ import sys
 import tempfile
 import threading
 import time
+import warnings
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
+import example_host  # noqa: E402
+import vow_journal  # noqa: E402
 from example_host import act, catch_up, order, refund, revoke, settle, work  # noqa: E402
+from vow_check import Broken, TooFewRuns, check_handler, check_job, check_limit, check_rule  # noqa: E402
 from vow_client import Core  # noqa: E402
 from vow_journal import Journal, Unfinished  # noqa: E402
+
+
+SECONDS = 60  # with --full, for each check
 
 
 class Crash(BaseException):
@@ -484,7 +494,137 @@ def shared_file(folder):
         pass
 
 
+class Notes:
+    """What the outside world has seen: a file that outlives every worker. It takes each key once."""
+
+    def __init__(self, path):
+        self.path = path
+        self._run("CREATE TABLE notes (what TEXT, key TEXT UNIQUE)")
+
+    def _run(self, *query):
+        db = sqlite3.connect(self.path, timeout=30)
+        try:
+            with db:
+                return db.execute(*query).fetchall()
+        finally:
+            db.close()
+
+    def add(self, what, key=None):
+        self._run("INSERT OR IGNORE INTO notes VALUES (?, ?)", (what, key))
+        return True
+
+    def all(self):
+        return [what for (what,) in self._run("SELECT what FROM notes ORDER BY what")]
+
+
+def opener(world, core, redo=False, performs=None, kind=Journal):
+    """Opens the same journal for each worker, on the checker's clock."""
+    return lambda: kind(world.folder / "journal.db", Core(core), redo, clock=world.clock, performs=performs)
+
+
+def job_once(kind=Journal):
+    def make(world):
+        opened = opener(world, "job", kind=kind)
+        return lambda message, do: work(opened(), "J", 3, lambda number: do(), lease=60)
+
+    return make
+
+
+def job_killed(world):
+    opened, starts = opener(world, "job"), Notes(world.folder / "starts.db")
+
+    def rule():
+        begun = starts.all()
+        assert len(begun) == len(set(begun)) <= 3, f"a try started twice, or there were too many: {begun}"
+
+    return lambda message: work(opened(), "J", 3, lambda number: starts.add(str(number)), lease=60), rule
+
+
+def refund_killed(performs):
+    def make(world):
+        opened, sent = opener(world, "refund", performs=performs), Notes(world.folder / "bank.db")
+
+        def rule():
+            journal = opened()
+            stuck, state = journal.undone(), journal.peek("T", "external 5000", "next")[0]
+            assert len(sent.all()) <= 1, "the money left twice"
+            assert not sent.all() or state in ("done", "check_by_hand"), "the money left, and the core doesn't know"
+            assert bool(stuck) == (state == "check_by_hand"), "a person isn't told to look, or is told so for nothing"
+
+        return lambda message: refund(opened(), "T", 5000, lambda ticket: True, lambda *_: sent.add("sent")), rule
+
+    return make
+
+
+def action_killed(world):
+    opened, done = opener(world, "approval", performs={"execute"}), Notes(world.folder / "done.db")
+    first = opened()
+    first.tell("A", None, f"approve {act(first, 'A', None)[1]}")
+    first.db.close()  # workers are copies of this process, and must not share it
+
+    def rule():
+        journal = opened()
+        allowed = journal.peek("A", None, "run")[0] == "execute"
+        assert len(done.all()) <= 1, "it was done twice"
+        assert allowed or done.all() or journal.undone(), "the yes is used up, and nobody can see that nothing was done"
+
+    return lambda message: act(opened(), "A", lambda: done.add("done")), rule
+
+
+def orders_killed(world):
+    opened, bought = opener(world, "order", redo=True), Notes(world.folder / "shop.db")
+
+    def handle(message):
+        shop = lambda name, effect, key: bought.add(f"{name} {effect[0]}", key)  # noqa: E731
+        order(opened(), message.id, 5000, "pay 7 5000", f"bank:{message.id}", shop)
+
+    return handle, bought.all
+
+
+def stock_taken(world, limit):
+    opened = opener(world, "stock")
+    return lambda: opened().tell("S", f"stock {limit}", "take 1").effect[0] == "given"
+
+
+class Unlocked(Journal):
+    """A journal that has lost its lock."""
+
+    def _in_transaction(self, action):
+        return action()
+
+
+def look_further(full):
+    """vow-check stops the workers at any line, brings messages again and lets time pass. The last two have to fail."""
+    options = {"watch": [example_host, vow_journal], "seconds": SECONDS if full else 10}
+    killed = options | {"processes": True}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", TooFewRuns)  # a slow machine is no bug, so it is only printed
+        for name, check in [
+            ("job host", lambda: check_job(job_once(), limit=3, **options)),
+            ("job host, by kill -9", lambda: check_rule(job_killed, **killed)),
+            ("refund host, by kill -9", lambda: check_rule(refund_killed({"send_back"}), **killed)),
+            ("approval host, by kill -9", lambda: check_rule(action_killed, **killed)),
+            ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
+            ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
+        ]:
+            report = check()
+            places = "every place" if report.complete else "not yet every place"
+            print(f"[ok] vow-check, {name}, {places}: {report}", flush=True)
+    for name, check in [
+        ("a journal without its lock", lambda: check_job(job_once(Unlocked), limit=3, **options | {"seconds": 120})),
+        ("a stuck refund that nobody sees", lambda: check_rule(refund_killed(None), **killed | {"seconds": 120})),
+    ]:
+        try:
+            check()
+        except Broken:
+            print(f"[ok] vow-check finds {name}", flush=True)
+        else:
+            raise AssertionError(f"vow-check missed {name}")
+
+
 def main():
+    if sys.argv[1:] not in ([], ["--full"]):
+        sys.exit("usage: tests/test_hosts.py [--full]")
     with tempfile.TemporaryDirectory() as name:
         folder = pathlib.Path(name)
         # First, since forking and threads don't mix.
@@ -514,7 +654,8 @@ def main():
         confirm(folder)
         print("[ok] refund host: each new try needs its own confirmation")
         older_first(folder)
-        print("[ok] order host: older effects first, and a declined one goes to a person")
+        print("[ok] order host: older effects first, and a declined one goes to a person", flush=True)
+    look_further(sys.argv[1:] == ["--full"])
 
 
 main()
