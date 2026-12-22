@@ -1,0 +1,10 @@
+"""The folders that hold no package: what tools/setup.sh downloads and what tools/build.py writes."""
+
+ignore_directories([
+    "bazel-*",
+    "bin",
+    "build",
+    "dist",
+    "toolchain",
+    ".setup.*",
+])

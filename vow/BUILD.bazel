@@ -1,0 +1,7 @@
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+# The library: src/, and the specs/, lemmas/ and proofs/ that a build checks. Others depend on it as @vow//vow.
+rattle_library(
+    name = "vow",
+    deps = ["@rattle//library/std"],
+)

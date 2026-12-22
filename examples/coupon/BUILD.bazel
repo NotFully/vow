@@ -1,0 +1,10 @@
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+# A program that uses vow. It is named after its folder, so a copy that tools/new.sh makes builds as it is.
+rattle_binary(
+    name = package_name().split("/")[-1],
+    deps = [
+        "//vow",
+        "@rattle//library/std",
+    ],
+)

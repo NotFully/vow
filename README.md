@@ -20,7 +20,7 @@ You prove that a single step keeps the promise. The library proves that every hi
 > [!WARNING]
 > This is an experiment. Rattle is a research preview that is unmaintained and unaudited. Don't trust real money to it.
 
-**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Check your own code](#check-your-own-code) · [What it fits](#what-it-fits) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
+**Contents:** [Why](#why) · [How it works](#how-it-works) · [Quick start](#quick-start) · [Check your own code](#check-your-own-code) · [What it fits](#what-it-fits) · [Your first process](#your-first-process) · [Promises](#promises) · [Examples](#examples) · [Using it from your service](#using-it-from-your-service) · [Building with Bazel](#building-with-bazel) · [What isn't proved](#what-isnt-proved) · [FAQ](#faq) · [Layout](#layout)
 
 ## Why
 
@@ -322,6 +322,37 @@ Your own process works the same: build it, and write `Core("promo").decide("coup
 
 **The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_journal.py`](python/vow_journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a job and an approval.
 
+## Building with Bazel
+
+`vow` is a Bazel module too, for Rattle's own rules. Rattle isn't in any registry, so you need a checkout of it at the commit that `tools/setup.sh` names, `3237c1496`, with the compiler in its `build/rattle`. Then:
+
+```sh
+bazel build //... --override_module=rattle=/path/to/rattle
+```
+
+This proves the library and every example, and fails where a proof does, just as `tools/build.py` does. The programs are in `bazel-bin/examples/`, and `bazel-bin/examples/coupon/coupon` answers as `bin/coupon` does. A process that `tools/new.sh` starts builds as `//examples/promo`.
+
+In your own module, depend on `vow` and say where Rattle is, since only your module can:
+
+```python
+# MODULE.bazel
+bazel_dep(name = "vow", version = "0.1.1")
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "/path/to/rattle")
+```
+
+```python
+# BUILD.bazel
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "promo",
+    deps = ["@vow//vow", "@rattle//library/std"],
+)
+```
+
+Your build checks the proofs of `vow` again, as it does those of Rattle's standard library. Nothing else changes: `tools/setup.sh`, `tools/build.py` and `./check.sh` work as before, without Bazel.
+
 ## What isn't proved
 
 - **That anything good happens.** Nearly every promise says what never happens. A program that refuses everything would keep those. Mostly only `is` rules that out, and it is as good as the step in the spec, so read that too.
@@ -361,6 +392,7 @@ The examples are small on purpose. Times are what the host says they are. A stoc
 | `python/`, `docs/` | The client, the journal and the example hosts, and the rules for yours |
 | `tests/` | Random histories against plain models, crashes and races, and planted bugs |
 | `tools/` | The installer, the template tool, and a build without Bazel |
+| `MODULE.bazel`, `BUILD.bazel` | The same build [with Bazel](#building-with-bazel) |
 
 `./check.sh` proves and tests everything. `./check.sh --full` also plants bugs, each of which has to be refused.
 
