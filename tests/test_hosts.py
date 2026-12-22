@@ -13,7 +13,7 @@ import time
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
-from example_host import act, catch_up, order, refund, revoke, work  # noqa: E402
+from example_host import act, catch_up, order, refund, revoke, settle, work  # noqa: E402
 from vow_client import Core  # noqa: E402
 from vow_journal import Journal, Unfinished  # noqa: E402
 
@@ -35,13 +35,13 @@ class Fuse:
 
 
 class Fragile(Journal):
-    def __init__(self, path, core, redo, fuse):
-        super().__init__(path, core, redo)
+    def __init__(self, path, core, redo, fuse, performs=None):
+        super().__init__(path, core, redo, performs=performs)
         self.fuse = fuse
 
-    def tell(self, *words):
+    def tell(self, *words, **more):
         self.fuse()
-        decision = super().tell(*words)
+        decision = super().tell(*words, **more)
         self.fuse()
         return decision
 
@@ -55,6 +55,61 @@ class Fragile(Journal):
         self.fuse()
         super().finish(*words)
         self.fuse()
+
+
+def refunds(path):
+    return Journal(path, Core("refund"), False, performs={"send_back"})
+
+
+def crash_actions(folder):
+    """Once the yes is used up, the action is done, or a person can see that it may not be."""
+    for n in range(1, 100):
+        fuse, done, path, crashed = Fuse(n), [], folder / f"action{n}.db", False
+        journal = Journal(path, Core("approval"), False, performs={"execute"})
+        journal.tell("A", None, f"approve {act(journal, 'A', None)[1]}")
+
+        def do():
+            fuse()
+            done.append(1)
+            fuse()
+
+        try:
+            act(Fragile(path, Core("approval"), False, fuse, {"execute"}), "A", do)
+        except Crash:
+            crashed = True
+        allowed = journal.peek("A", None, "run")[0] == "execute"
+        assert len(done) <= 1 and (allowed or done or journal.undone()), (n, done)
+        assert not (allowed and (done or journal.undone())), (n, done)
+        if not crashed:
+            assert done and not journal.undone()
+            return n - 1
+
+
+def settled(folder):
+    """A person settles a try that a worker is still at. No money leaves unseen."""
+    # Before the worker has begun: it doesn't ask the bank about this try, but goes on with the next.
+    journal, sent = refunds(folder / "settled.db"), []
+
+    class Slow(Journal):
+        def tell(self, *words, **more):
+            decision = super().tell(*words, **more)
+            if decision.effect[:2] == ("send_back", 1):
+                assert settle(journal, *journal.undone(), sent=False) == ("go_on",)
+            return decision
+
+    slow = Slow(folder / "settled.db", Core("refund"), False, performs={"send_back"})
+    assert refund(slow, "T", 5000, lambda ticket: True, lambda *_: sent.append(1) or True) == ("done",)
+    assert sent == [1] and not journal.undone()
+
+    # While the bank is at it: the person was wrong, so the try is on the list again.
+    def bank(ticket, amount):
+        (decision,) = journal.undone()
+        assert settle(journal, decision, sent=False) == ("go_on",) and not journal.undone()
+        return True
+
+    assert refund(journal, "U", 5000, lambda ticket: True, bank) == ("check_by_hand", 1)
+    (decision,) = journal.undone()
+    assert settle(journal, decision, sent=True) == ("done",) and not journal.undone()
 
 
 def crash_refunds(folder):
@@ -76,11 +131,17 @@ def crash_refunds(folder):
         path, crashed, result = folder / f"refund{n}.db", False, None
         while result is None:
             try:
-                result = refund(Fragile(path, Core("refund"), False, fuse), "T", 5000, provider, bank)
+                result = refund(Fragile(path, Core("refund"), False, fuse, {"send_back"}), "T", 5000, provider, bank)
             except Crash:
                 crashed = True
         assert len(sent) <= 1, (n, sent)
         assert result == ("done",) and sent or result == ("check_by_hand", 1), (n, result, sent)
+        journal = refunds(path)
+        stuck = journal.undone()
+        assert [d.effect for d in stuck] == ([] if result == ("done",) else [("send_back", 1, 5000)]), (n, result, stuck)
+        for decision in stuck:  # a person asks the bank, and then the refund comes to its end
+            settle(journal, decision, bool(sent))
+            assert refund(journal, "T", 5000, provider, bank) == ("done",) and sent == [5000] and not journal.undone()
         if not crashed:
             assert result == ("done",)
             return points
@@ -169,7 +230,7 @@ def race_orders(folder, rounds):
 
 def confirm(folder):
     """The bank declines. Each confirmation by a person allows one more try, however often they click."""
-    journal, sent = Journal(folder / "confirm.db", Core("refund"), False), []
+    journal, sent = refunds(folder / "confirm.db"), []
     answers = iter([False, False, True])
 
     def bank(ticket, amount):
@@ -180,14 +241,16 @@ def confirm(folder):
         return refund(journal, "T", 5000, lambda ticket: True, bank), len(sent)
 
     def click(number):
-        return journal.tell("T", "external 5000", f"not_sent {number}").effect[0]
+        return settle(journal, tries[number - 1], sent=False)[0]
 
     assert [again(), again()] == [(("check_by_hand", 1), 1)] * 2
+    tries = journal.undone()
     assert [click(1), click(1)] == ["go_on", "go_on"]
-    assert again() == (("check_by_hand", 2), 2)
+    assert not journal.undone() and again() == (("check_by_hand", 2), 2)
+    tries += journal.undone()
     assert [click(1), again()] == ["check_by_hand", (("check_by_hand", 2), 2)]  # a late second click
     assert [click(2), again(), again()] == ["go_on", (("done",), 3), (("done",), 3)]
-    assert catch_up(journal, None) == set() and len(sent) == 3
+    assert [d.effect[1] for d in tries] == [1, 2] and not journal.undone()
 
 
 def older_first(folder):
@@ -441,6 +504,9 @@ def main():
         print("[ok] journal: two cores in one file, and another version of a core")
         print(f"[ok] refund host: killed at each of {crash_refunds(folder)} points, and the bank is never asked twice")
         print(f"[ok] order host: killed at each of {crash_orders(folder)} points, and no effect is lost or doubled")
+        print(f"[ok] approval host: killed at each of {crash_actions(folder)} points, and a person sees what may be half done")
+        settled(folder)
+        print("[ok] refund host: a person settles a try while a worker is at it, and no money leaves unseen")
         race(folder, 300)
         print("[ok] refund host: 300 races of two workers, and the money left once in each")
         race_orders(folder, 100)

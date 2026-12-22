@@ -27,7 +27,7 @@
 
 ## Журнал
 
-[`vow_journal.py`](../python/vow_journal.py) выполняет правила с 1 по 3 на SQLite и помогает с 4 и 5: `redo` говорит, можно ли повторить действие, `overtakes` называет ответ, который означает согласие на остановку, а `begin` отвечает, выполнять ли действие сейчас. Что должен посмотреть человек, перечисляют `undone`, `overtaken` и `declined`.
+[`vow_journal.py`](../python/vow_journal.py) выполняет правила с 1 по 3 на SQLite и помогает с 4 и 5: `redo` говорит, можно ли повторить действие, `overtakes` называет ответ, который означает согласие на остановку, `performs` перечисляет действия, которые выполняет хост, чтобы `undone` показывал их, даже если сбой случился до `begin`, а `begin` отвечает, выполнять ли действие сейчас. Что должен посмотреть человек, перечисляют `undone`, `overtaken` и `declined`.
 
 ```python
 from vow_client import Core
@@ -69,6 +69,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":

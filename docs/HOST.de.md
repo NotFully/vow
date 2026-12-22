@@ -27,7 +27,7 @@ Behandle Arbeit nie wie einen kurzen Aufruf. Ein Auftrag, der seinen Worker umbr
 
 ## Das Journal
 
-[`vow_journal.py`](../python/vow_journal.py) hält die Regeln 1 bis 3 mit SQLite ein und hilft bei 4 und 5: `redo` sagt, ob eine Aktion wiederholt werden darf, `overtakes` nennt die Antwort, die Ja zu einem Stopp bedeutet, und `begin` sagt, ob eine Aktion jetzt auszuführen ist. `undone`, `overtaken` und `declined` listen auf, was sich ein Mensch ansehen muss.
+[`vow_journal.py`](../python/vow_journal.py) hält die Regeln 1 bis 3 mit SQLite ein und hilft bei 4 und 5: `redo` sagt, ob eine Aktion wiederholt werden darf, `overtakes` nennt die Antwort, die Ja zu einem Stopp bedeutet, `performs` nennt die Aktionen, die dein Host ausführt, damit `undone` sie auch nach einem Absturz vor `begin` zeigt, und `begin` sagt, ob eine Aktion jetzt auszuführen ist. `undone`, `overtaken` und `declined` listen auf, was sich ein Mensch ansehen muss.
 
 ```python
 from vow_client import Core
@@ -69,6 +69,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":

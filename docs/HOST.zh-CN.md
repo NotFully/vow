@@ -27,7 +27,7 @@
 
 ## 日志
 
-[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 指明哪个回答表示同意停止，`begin` 则回答现在是否应执行动作。`undone`、`overtaken` 和 `declined` 列出需要人工核实的内容。
+[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 指明哪个回答表示同意停止，`performs` 列出由宿主执行的动作，这样即使在 `begin` 之前崩溃，`undone` 也会显示它们，`begin` 则回答现在是否应执行动作。`undone`、`overtaken` 和 `declined` 列出需要人工核实的内容。
 
 ```python
 from vow_client import Core
@@ -69,6 +69,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":
