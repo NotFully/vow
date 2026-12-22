@@ -82,6 +82,8 @@ The work was done twice at once.
        at mailer.py:15  `send(order_id)`
 ```
 
+There are more checks: `check_refund` for money that goes back, `check_booking` for what one customer at a time may have, `check_limit` for what there is only so much of, and `check_rule` for a rule of your own. `vow-check log events.jsonl` looks for the same mistakes in a log of what has already happened, whatever language wrote it.
+
 It searches at random, so "nothing found" is a good sign and not a proof. On macOS, Windows and ARM, plain models of the same rules are the judge. [The guide](docs/CHECK.md) has the rest.
 
 ## What it fits

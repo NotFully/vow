@@ -37,6 +37,10 @@ class Hung(Exception):
     pass
 
 
+OWN_LOOP = ("each async worker has an event loop of its own here, as in a process of its own. So they can't share an"
+            " asyncio.Lock, a connection or a pool: make those inside the call. ")
+
+
 def where_from(watch):
     """Says whether a file belongs to the code under test: the given modules, or else whatever is under the current folder."""
     if watch is not None:
@@ -101,12 +105,17 @@ class World:
 
 
 class Worker:
-    def __init__(self, explorer, name, action, seed):
-        self.explorer, self.name, self.action = explorer, name, action
+    def __init__(self, explorer, name, action, seed, traced):
+        self.explorer, self.name, self.action, self.traced = explorer, name, action, traced
         self.random, self.order, self.go = random.Random(seed), None, threading.Semaphore(0)
         self.state, self.place, self.dead, self.ending = "ready", None, False, None
         self.on_death, self.on_error = lambda: None, lambda error: None
         self.thread = threading.Thread(target=self._run, name=f"vow-check {name}", daemon=True)
+
+    def awaits(self):
+        """Whether its event loop has nothing to do but wait."""
+        frame = sys._current_frames().get(self.thread.ident)
+        return bool(frame) and frame.f_globals.get("__name__") == "selectors"
 
     # The rest of this class runs in the worker's own thread.
     def _run(self):
@@ -114,13 +123,15 @@ class Worker:
         try:
             if self.order == "stop":
                 raise Stopped
-            sys.settrace(self._trace)
+            sys.settrace(self._trace if self.traced else None)
             result = self.action(self)
             if inspect.iscoroutine(result):
                 asyncio.run(result)
         except (Crash, Stopped):
             pass
         except BaseException as error:  # the code under test may raise what it likes: its job just isn't done
+            if isinstance(error, RuntimeError) and "different" in str(error) and "loop" in str(error):
+                self.explorer.other_loop = error
             self.on_error(error)
         finally:
             sys.settrace(None)
@@ -147,7 +158,7 @@ class Worker:
         if event == "line":
             self.place = file, line = frame.f_code.co_filename, frame.f_lineno
             self.explorer.files.add(file)
-            if self.ending or self.random.random() < self.explorer.stops:
+            if self.ending or self.random.random() < self.explorer.stops or self.explorer.is_hot(line):
                 self.pause(now=line not in headers_of_with(file))
         return self._line
 
@@ -178,7 +189,17 @@ class Explorer:
         self.stops = self.random.choice([0.05, 0.2, 0.5])
         self.news, self.live, self.count = queue.Queue(), [], 0
         self.lock, self.events, self.last, self.died, self.files = threading.Lock(), [], None, False, set()
+        self.other_loop = None
+        self.hot, self.salt = {}, None  # with a salt, this run stops at some lines each time that somebody comes there
         self.at_work = set()  # those who are inside the work: they go first, and the clock waits for them
+
+    def is_hot(self, line):
+        """Bugs hide between two certain lines, so in some runs a few lines are always a place to stand still for long."""
+        if self.salt is None:
+            return False
+        if line not in self.hot:
+            self.hot[line] = random.Random(f"{self.salt} {line}").random() < 0.15
+        return self.hot[line]
 
     def note(self, worker, text):
         self.events.append((worker.name if worker else None, text, worker.place if worker else None))
@@ -196,9 +217,9 @@ class Explorer:
             if not mine or mine[-1][2] != before.place:
                 self.note(before, "stands still")
 
-    def start(self, action):
+    def start(self, action, traced=True):
         self.count += 1
-        worker = Worker(self, f"worker {self.count}", action, self.random.random())
+        worker = Worker(self, f"worker {self.count}", action, self.random.random(), traced)
         self.live.append(worker)
         worker.thread.start()
         return worker
@@ -219,6 +240,9 @@ class Explorer:
             except queue.Empty:
                 break
         self.live = [each for each in self.live if each.state != "ended"]
+        if self.other_loop and worker.order != "stop":
+            self.died = True  # nobody frees what the others wait for, so don't wait for them long
+            raise RuntimeError(OWN_LOOP + f"It said: {self.other_loop}")
 
     def waiting(self):
         return [worker for worker in self.live if worker.state in ("ready", "paused")]
@@ -249,4 +273,7 @@ class Explorer:
                 if time.monotonic() > quiet:
                     if order == "stop":
                         return
+                    if any(worker.awaits() for worker in self.live):
+                        self.died = True
+                        raise RuntimeError(OWN_LOOP + "One of them awaits something that never came")
                     raise Hung(self.live[0].place)

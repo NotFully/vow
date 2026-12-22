@@ -82,6 +82,8 @@ The work was done twice at once.
        at mailer.py:15  `send(order_id)`
 ```
 
+还有其他检查：`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_limit` 用于数量有限的东西，`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
+
 搜索是随机的，所以“什么也没找到”是好兆头，不是证明。在 macOS、Windows 和 ARM 上，由同样规则的普通模型来判断。其余内容见[指南](CHECK.md)（英文）。
 
 ## 适用范围

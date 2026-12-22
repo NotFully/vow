@@ -5,6 +5,7 @@ Can your queue handler do its work twice? `vow-check` finds out. It runs a few w
 ```sh
 pip install vow-check
 vow-check             # a demo that takes ten seconds
+vow-check log x.jsonl # checks a log of what really happened
 ```
 
 ```python
@@ -36,6 +37,10 @@ To see it again, pass seed=11
 
 - `check_job` is for what must not happen twice: payments, emails, calls to an LLM, anything with retries.
 - `check_limit` is for what must not be given out more often than there is: coupons, places, licences.
+- `check_refund` is for money that goes back: never more than was paid, also if the bank says nothing.
+- `check_booking` is for what one customer at a time may have, with or without holds that end.
+- `check_rule` takes a rule of your own.
+- `vow-check log` finds double runs, overspent budgets and double bookings in a log or a CSV from your database.
 
 It needs no Rattle, no compiler and no changes to your code. The proved programs come along and run on x86-64 Linux. On macOS, Windows and ARM, plain Python models of the same rules are the judge. Those are tested against the proved programs, and not proved themselves.
 

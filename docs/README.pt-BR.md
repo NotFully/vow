@@ -82,6 +82,8 @@ The work was done twice at once.
        at mailer.py:15  `send(order_id)`
 ```
 
+Há outras verificações: `check_refund` para dinheiro devolvido, `check_booking` para o que só um cliente por vez pode ter, `check_limit` para o que existe em quantidade limitada e `check_rule` para uma regra sua. `vow-check log events.jsonl` procura os mesmos erros em um log do que já aconteceu, seja qual for a linguagem do serviço.
+
 A busca é aleatória, então "nada encontrado" é um bom sinal, e não uma prova. No macOS, no Windows e em ARM, quem julga são modelos comuns das mesmas regras. O resto está no [guia](CHECK.md) (em inglês).
 
 ## Para que serve

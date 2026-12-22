@@ -5,9 +5,10 @@
 ```sh
 pip install vow-check
 vow-check                # a demo
+vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 ## What must not happen twice
 
@@ -69,6 +70,102 @@ def test_no_more_coupons_than_there_are():
     check_limit(make, 3)
 ```
 
+## Refunds
+
+No more may go back than was paid, and for each request no more than it asks for.
+
+```python
+from vow_check import check_refund
+
+def test_no_money_goes_back_twice():
+    def make(world, paid):
+        shop = Shop(world.folder / "shop.db", paid=paid)
+        return lambda request, send: shop.refund(request.id, request.amount, bank=send)
+
+    check_refund(make, paid=100)
+```
+
+`send(amount)` stands for the bank. It may raise `WorkFailed`: the bank refused, and no money went. Or it raises `TimeoutError`: the bank said nothing, and the money may have gone. With `send(amount, key=...)` it sends nothing twice for the same key, as banks and payment providers with idempotency keys do. Whatever is sent counts for the request at hand. The same request may come again, and all of them together may ask for more than was paid.
+
+## Bookings
+
+Two customers must never be told that the same thing is theirs: a seat, a table, a username.
+
+```python
+from vow_check import check_booking
+
+def test_a_seat_has_one_owner():
+    def make(world):
+        hall = Hall(world.folder / "hall.db", clock=world.clock)
+        return hall.hold, hall.confirm, hall.cancel     # each takes the name of a customer
+
+    check_booking(make, hold_for=600)
+```
+
+`hold` and `confirm` say yes with something true. `hold_for` says for how many seconds a hold is good. If there are no holds, leave it out and return `book`, or `(book, cancel)`. Confirming after the hold has ended is fine as long as nobody else has been told yes. A yes to somebody who already holds it doesn't have to make the hold longer. Each customer waits for an answer before asking for anything else, so two clicks of the same customer at once aren't tried.
+
+## A rule of your own
+
+For anything else, write the rule yourself. The checker still brings the crashes, the races and the repeated messages.
+
+```python
+from vow_check import check_rule
+
+def test_no_money_appears_or_gets_lost():
+    def make(world):
+        bank = Bank(world.folder / "bank.db", ann=100, bob=0)
+        def rule():
+            assert bank.total() == 100
+        return [bank.pay_bob, bank.pay_ann], rule       # each takes a message with an `id`
+
+    check_rule(make)
+```
+
+The rule is asked when nobody is at work, also after a worker has died. If yours may be broken for a while after a crash, pass `crashes=False`. No proved core takes part here. Your rule is the judge.
+
+## Logs
+
+The checks above run your code in a test. `vow-check log` looks at what has already happened, in any language:
+
+```sh
+vow-check log events.jsonl
+```
+
+```text
+4 events about 2 keys: 1 broken, says the proved core.
+
+  payment-7: 120 is taken, and only 100 was there (line 4)
+```
+
+The log has one JSON object on each line, or it is CSV with the names on top. Other fields are ignored.
+
+```json
+{"key": "report-1", "event": "start", "by": "worker-3", "at": "2026-01-01T10:00:00Z"}
+{"key": "payment-7", "event": "add", "amount": 100}
+```
+
+| Events | Fields besides `key` | What is broken |
+|---|---|---|
+| `start`, `done`, `failed` | `by`, if you know which worker or delivery it was | A job ran twice at once, again after it was done, or more often than `--limit` |
+| `add`, `take` | `amount`, and `id` of a refund or an order if there is one | More was taken than there was, or the same `id` was taken twice |
+| `hold`, `confirm`, `cancel` | `by` is the customer. If there are holds, `at` everywhere and `until` for each `hold` | Two customers had it at once |
+
+- Events count in the order of the log. If every event of a key has `at`, that decides: seconds, or a time such as `2026-01-01T10:00:00Z` (UTC, if it doesn't say). Clocks of different computers may disagree, and then an overlap of a moment may be none.
+- Log what happened, and not what was tried: a `take` when the money went, a `hold` when the customer was told yes.
+- Of a job, only another `start` counts as doing it again. A second `done` doesn't.
+- A try without an end may have crashed. If another one starts later, that is listed apart, and isn't counted as broken.
+- It ends with 0 if all is fine, 1 if something is broken, and 2 if it can't read the log. It never skips a line that it doesn't understand.
+
+Most databases can write such a file. For Postgres:
+
+```sh
+psql -c "COPY (SELECT payment_id AS key, 'take' AS event, amount, id, created_at AS at FROM refunds
+  UNION ALL SELECT id, 'add', amount, NULL, paid_at FROM payments) TO STDOUT CSV HEADER" > events.csv
+vow-check log events.csv
+```
+
+In Python, `check_log(events, limit=3)` takes dicts and returns a report with `findings`.
+
 ## Reading the story
 
 The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. Threads and databases have a will of their own, so it may take a second try.
@@ -78,6 +175,8 @@ The story is the shortest one that it found. `stands still` says where a worker 
 | twice at once | A second worker did the work while the first was still at it |
 | again after the job was done | Your code returned normally after the work, and later did it once more |
 | more often than the limit allows | You passed `limit`, and there were more tries |
+| went back for … | A request got more than it asked for, or all of them more than was paid (`check_refund`) |
+| was told yes while it is …'s | Two customers have it (`check_booking`) |
 | got stuck | With `must_finish`: the work never went well, and nobody does it any more |
 
 A try that crashed may be repeated. Between the work and noting it, a worker can always die, and then somebody has to do it again. Only the other side can prevent that, if it takes an idempotency key.
@@ -102,12 +201,13 @@ A lease that is shorter than the work lets a second worker in. To test that, say
 | `limit` | none | No more tries than this, from 1 to 10 (`check_job`) |
 | `must_finish` | `False` | Also checks that the job isn't lost once the crashes are over. Leave it out if you would rather lose a job than repeat it. Not with `limit` |
 | `work_takes` | `0` | Up to how many seconds of `world.clock` the work takes |
+| `crashes` | `True` | Whether workers may die (`check_rule`) |
 | `seconds`, `runs` | `10`, `2000` | It stops at whichever comes first |
 | `seed` | none | Only this run |
 | `watch` | your files | The modules where workers may be stopped. By default it is every file under the current folder that isn't an installed package |
 | `workers` | `3` | How many at once |
 
-They return a report, such as `540 runs, 616 crashes, 526 times it was done or given out`. If these numbers are small, your code mostly waits. Give it more `seconds`, and shorter timeouts for its locks. `report.files` names the files where workers were stopped, and `report.errors` counts the times your code ended with an error of its own. If it never ends normally after the work, or never calls `work`, the check stops with an error, since then nothing was checked.
+The last four work for every check. They return a report, such as `540 runs, 616 crashes, 526 times it was done or given out`. If these numbers are small, your code mostly waits. Give it more `seconds`, and shorter timeouts for its locks. `report.files` names the files where workers were stopped, and `report.errors` counts the times your code ended with an error of its own. If it never ends normally after the work, or never calls `work`, the check stops with an error, since then nothing was checked.
 
 When `deliver` returns without doing the work, the checker takes that as "not now": the queue may bring the message again. If your queue forgets a message once the handler returns, that is how a job gets lost, and `must_finish` doesn't see it.
 
@@ -116,6 +216,7 @@ When `deliver` returns without doing the work, the checker takes that as "not no
 - **It searches, and doesn't prove.** The judge is proved. Your code is only tested, though on far more orders of events than you would write down.
 - **It stops workers between lines of Python**, and not inside a line or a library. `watch` takes modules and packages.
 - **All workers are threads of one process.** So whatever belongs to a process is shared here: a `threading.Lock` (code that relies on it passes here, and fails with two processes), but also the pid, `fcntl.lockf`, and raw file descriptors, which a dead worker doesn't close. Code that tells workers apart by pid, or locks with `lockf`, looks broken here.
+- **Each async worker has an event loop of its own**, as if in a process of its own. Code that is right only because everything runs in one loop looks broken here, such as a check and a write to a variable without an `await` in between. An `asyncio.Lock` or a connection pool that workers share is refused.
 - **Threads that your code starts aren't stopped**, so a race among them stays hidden. If such a thread calls `work`, it counts for the delivery that started it, unless `work` was in a global: then it may count for another.
 - **A death is an exception** that `except Exception` doesn't catch. `finally` still runs, which it doesn't after a `kill -9`. So a lease that is freed in `finally` looks better here than it is.
 - **Debuggers and coverage** use the same hook of Python. Lines that run in the workers don't count as covered.
