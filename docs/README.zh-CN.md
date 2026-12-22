@@ -23,7 +23,7 @@
 > [!WARNING]
 > 这是一个实验。Rattle 是研究预览版，无人维护，也未经审计。请不要把真实资金交给它。
 
-**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [检查你自己的代码](#检查你自己的代码) · [适用范围](#适用范围) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
+**目录：** [为什么](#为什么) · [工作原理](#工作原理) · [快速开始](#快速开始) · [检查你自己的代码](#检查你自己的代码) · [适用范围](#适用范围) · [第一个流程](#第一个流程) · [承诺](#承诺) · [示例](#示例) · [在你的服务中使用](#在你的服务中使用) · [使用 Bazel 构建](#使用-bazel-构建) · [哪些没有被证明](#哪些没有被证明) · [常见问题](#常见问题) · [目录结构](#目录结构)
 
 ## 为什么
 
@@ -92,6 +92,10 @@ The end is one that no calm run gives.
 ```
 
 `check_handler` 拿你的代码和它自己比较，所以平静时就存在的错误它看不出来。涉及金钱和预订时，由**经过证明**的核心来判断：`check_job` 用于不能做两次的事，例如发邮件或请求银行，`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_limit` 用于数量有限的东西。`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
+
+worker 默认是线程。在 `check_handler` 和 `check_rule` 中设置 `processes=True` 后，它们是会被 `kill -9` 杀死的[真实进程](CHECK.md#real-processes)。这样还能发现没有人删除的锁文件，以及只能保护单个进程的 `threading.Lock`。
+
+`world.proxy("localhost:5432")` 位于你的代码和数据库之间，并会[切断连接](CHECK.md#cut-connections)：在请求到达之前，或者在 `COMMIT` 已经成功、但响应还没有返回的时候。它支持 Postgres、Redis 和 HTTP。
 
 它会依次尝试各个停止位置，另外再随机尝试一些。“什么也没找到”是好兆头，不是证明。在 macOS、Windows 和 ARM 上，由同样规则的普通模型来判断。其余内容见[指南](CHECK.md)（英文）。
 
@@ -321,6 +325,39 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 **核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_journal.py`](../python/vow_journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单、任务和审批的完整宿主。
 
+## 使用 Bazel 构建
+
+`vow` 也是一个 Bazel 模块，使用 Rattle 自带的规则。Rattle 不在任何注册表中，所以你需要检出它的仓库，提交为 `tools/setup.sh` 中指定的 `3237c1496`，并且编译器位于其中的 `rattle/build/rattle`。Rattle 的 Bazel 模块是检出目录中的 `rattle/` 文件夹，而不是根目录，所以要填写的是这个文件夹的路径。然后运行：
+
+```sh
+bazel build //... --override_module=rattle=/path/to/rattle/rattle
+```
+
+这会证明库和所有示例，并在证明不成立的地方失败，与 `tools/build.py` 一样。程序位于 `bazel-bin/examples/`，`bazel-bin/examples/coupon/coupon` 的回答与 `bin/coupon` 相同。用 `tools/new.sh` 创建的流程以 `//examples/promo` 构建。
+
+在你自己的模块中，添加对 `vow` 的依赖，并指明 Rattle 的位置，因为只有你的模块才能指定它：
+
+```python
+# MODULE.bazel
+bazel_dep(name = "vow", version = "0.1.1")
+bazel_dep(name = "rattle")
+local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
+```
+
+也可以对 Rattle 的 `3237c1496` 使用 `git_override`，并设置 `strip_prefix = "rattle"`，前提是 `--@rattle//bazel:rattle` 指向一个编译器，因为编译器不在 git 中。
+
+```python
+# BUILD.bazel
+load("@rattle//bazel:rules.bzl", "rattle_binary")
+
+rattle_binary(
+    name = "promo",
+    deps = ["@vow//vow", "@rattle//library/std"],
+)
+```
+
+你的构建会重新检查 `vow` 的证明，就像检查 Rattle 标准库的证明一样。其他一切不变：`tools/setup.sh`、`tools/build.py` 和 `./check.sh` 照常工作，不需要 Bazel。
+
 ## 哪些没有被证明
 
 - **会有好事发生。** 几乎所有承诺说的都是什么绝不会发生。一个拒绝一切的程序也能遵守这些承诺。多数情况下只有 `is` 能排除这种情况，而它的可靠程度取决于规约中的步骤，所以也请阅读步骤。
@@ -360,6 +397,7 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 | `python/`、`docs/` | 客户端、日志和宿主示例，以及编写宿主的规则 |
 | `tests/` | 与简单模型对比的随机历史、崩溃与竞争，以及故意植入的错误 |
 | `tools/` | 安装脚本、模板工具，以及不依赖 Bazel 的构建脚本 |
+| `MODULE.bazel`、`BUILD.bazel` | 同样的构建，[使用 Bazel](#使用-bazel-构建) |
 
 `./check.sh` 证明并测试所有内容。`./check.sh --full` 还会植入错误，每一个都必须被拒绝。
 
