@@ -9,13 +9,14 @@ import sqlite3
 import sys
 import threading
 import time
+import warnings
 from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import explore  # noqa: E402
 from vow_check import (  # noqa: E402
-    Broken, WorkFailed, check_booking, check_handler, check_job, check_limit, check_refund, check_rule, proved,
+    Broken, TooFewRuns, WorkFailed, check_booking, check_handler, check_job, check_limit, check_refund, check_rule, proved,
 )
 
 ME = [sys.modules[__name__]]
@@ -921,8 +922,45 @@ def misuse():
     print("[ok] what can't be checked is refused", flush=True)
 
 
+def with_a_branch_nobody_takes(world):
+    connect = database(world, "CREATE TABLE seen (id TEXT PRIMARY KEY)")
+
+    def handle(message):
+        with connect() as db:
+            if message.id is None:
+                raise ValueError(message)  # nobody comes here
+            db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (message.id,))
+
+    def state():
+        with connect() as db:
+            return sorted(db.execute("SELECT id FROM seen"))
+
+    return handle, state
+
+
+def tells_what_it_missed():
+    lines = Path(__file__).read_text(encoding="utf-8").splitlines()
+    unseen = f"{Path(__file__).name}:{next(i for i, line in enumerate(lines, 1) if line.endswith('  # nobody comes here'))}"
+    for options in ({}, real) if hasattr(os, "fork") else ({},):
+        for runs in (3, 2000):
+            with warnings.catch_warnings(record=True) as caught:
+                warnings.simplefilter("always", TooFewRuns)
+                report = check_handler(with_a_branch_nobody_takes, watch=ME, runs=runs, seconds=5 * SECONDS, **options)
+            told = [each for each in caught if each.category is TooFewRuns]
+            assert unseen in report.missed, report.missed
+            assert report.complete == (runs == 2000) == (not told), (report, told)
+            if told:
+                assert "3 runs" in str(told[0].message) and told[0].filename == __file__, told[0]
+            else:
+                assert report.missed == [unseen], report.missed
+        seed = check_handler(with_a_branch_nobody_takes, watch=ME, seed=1, **options)  # one run, as asked
+        assert seed.complete, seed
+    print("[ok] says where nobody was stopped, and when the runs were too few", flush=True)
+
+
 def main():
     chosen = sys.argv[1] if len(sys.argv) > 1 else ""
+    warnings.simplefilter("ignore", TooFewRuns)  # these checks are short
     print("judge:", "the proved core" if proved() else "the plain models")
     for name, check, expected in WRONG:
         if chosen != "right":
@@ -947,11 +985,12 @@ def main():
         if chosen != "wrong":
             report = check(watch=ME, seconds=SECONDS)
             assert report.acts > 15 and report.crashes > 5, f"{name}: hardly anything happened in {report}"
-            print(f"[ok] fine: {name}, {report.runs} runs, {report.crashes} crashes", flush=True)
+            print(f"[ok] fine: {name}, {report.runs} runs, {report.crashes} crashes{'' if report.complete else ', not every place'}", flush=True)
     left = [thread.name for thread in threading.enumerate() if thread.name.startswith("vow-check")]
     assert chosen != "wrong" or not left, f"threads were left behind: {left}"  # `lock_by_hand` may leave some
     assert not os.environ.get("VOW_CHECK_PLAIN") or not proved()
     if chosen != "right":
+        tells_what_it_missed()
         misuse()  # its workers wait for good
 
 
