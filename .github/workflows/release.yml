@@ -7,6 +7,8 @@ on:
 permissions:
   contents: read
 jobs:
+  macos:
+    uses: ./.github/workflows/macos.yml
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -35,7 +37,7 @@ jobs:
           path: dist/
           if-no-files-found: error
   publish:
-    needs: build
+    needs: [build, macos]
     runs-on: ubuntu-24.04
     environment:
       name: pypi

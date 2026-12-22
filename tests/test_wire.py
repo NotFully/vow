@@ -21,6 +21,7 @@ from pathlib import Path
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import Broken, TooFewRuns, check_handler  # noqa: E402
+from vow_check.wire import _whole  # noqa: E402
 
 ME = [sys.modules[__name__]]
 SECONDS = 4
@@ -317,7 +318,22 @@ if hasattr(os, "fork"):
     RIGHT += [(f"processes: {name}", functools.partial(check, **real), make) for name, check, make in RIGHT]
 
 
+def tells_a_whole_request():
+    def said(kind, text=b""):
+        return kind + (len(text) + 4).to_bytes(4, "big") + text
+
+    hello = b"\0\3\0\0user\0me\0\0"
+    query, parse, sync = said(b"Q", b"COMMIT\0"), said(b"P", b"\0SELECT 1\0\0\0"), said(b"S")
+    for data in (said(b"", hello), said(b"", b"\4\xd2\x16\x2f"), query, said(b"p", b"secret\0"), parse + sync, said(b"X")):
+        assert _whole(data), data
+    for data in (query[:-1], query[:3], parse, sync, parse + sync + parse, parse + sync + sync, said(b"d", b"row") + sync,
+                 b"*1\r\n$4\r\nPING\r\n", b"POST /pay HTTP/1.1\r\n\r\n", b"Q\0\0\0\3COMMIT", b"\x16\3\1\2\0\1", b"\0"):
+        assert not _whole(data), data
+    print("[ok] a whole request to Postgres is told from a part of one and from anything else")
+
+
 def main():
+    tells_a_whole_request()
     warnings.simplefilter("ignore", TooFewRuns)  # these checks are short
     for name, check, make in WRONG:
         report = check(functools.partial(make, through=False), watch=ME, seconds=SECONDS / 2)
