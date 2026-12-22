@@ -716,6 +716,71 @@ def never_ends(world):
     return handle, account(world)[1]
 
 
+def under_a_lock_of_one_process(world):
+    """Right as long as there is one process."""
+    connect, state = account(world)
+    lock = threading.Lock()
+
+    def paid(message):
+        with lock:
+            db = connect()
+            (balance,), = db.execute("SELECT balance FROM account").fetchall()
+            db.execute("UPDATE account SET balance = ?", (balance + 10,))
+
+    return paid, state
+
+
+exec(compile("""
+import contextlib, os
+
+@contextlib.contextmanager
+def lock_file(path):
+    os.close(os.open(path, os.O_CREAT | os.O_EXCL))
+    try:
+        yield
+    finally:
+        os.remove(path)
+""", "/usr/lib/lock_file.py", "exec"), LIBRARY)
+
+
+def under_a_lock_file(world):
+    """Right as long as nobody pulls the plug: then the file stays, and nobody gets in any more."""
+    connect, state = account(world)
+
+    def paid(message):
+        with LIBRARY["lock_file"](world.folder / "busy"):
+            db = connect()
+            if not db.execute("SELECT 1 FROM seen WHERE id = ?", (message.id,)).fetchone():
+                db.execute("BEGIN")
+                db.execute("INSERT INTO seen VALUES (?, 0, 1)", (message.id,))
+                db.execute("UPDATE account SET balance = balance + 10")
+                db.execute("COMMIT")
+
+    return paid, state
+
+
+def under_a_lock_on_a_file(world):
+    """The system frees such a lock when its process dies."""
+    path, busy = world.folder / "balance", world.folder / "busy"
+    path.write_text("100")
+
+    def paid(message):
+        import fcntl
+
+        with open(busy, "w") as file:
+            fcntl.lockf(file, fcntl.LOCK_EX)
+            balance = int(path.read_text())
+            new = path.with_suffix(".new")
+            new.write_text(str(balance + 10))
+            os.replace(new, path)
+
+    return paid, lambda: path.read_text()
+
+
+def exits_by_itself(world):
+    return (lambda message: os._exit(3)), lambda: 1
+
+
 def tells_the_time(world):
     connect, _ = account(world)
 
@@ -728,6 +793,7 @@ def tells_the_time(world):
 CALM = "no calm run gives"
 once_each = functools.partial(check_handler, repeats=False)
 races_only = functools.partial(check_handler, repeats=False, crashes=False)
+real = {"processes": True}
 
 WRONG = [
     ("a handler that adds each time", functools.partial(check_handler, adds_each_time), CALM),
@@ -760,7 +826,13 @@ WRONG = [
         lambda w: seats(w, confirm_at_once, "? != ''"), hold_for=600, **o), "while it is"),
     ("half a transfer", lambda **o: check_rule(lambda w: transfer(w, False), **o), "there is 90 in all"),
     ("counted twice", lambda **o: check_rule(counted_twice, crashes=False, **o), "it says False"),
-]
+] + [
+    ("processes: a handler in two steps", functools.partial(check_handler, adds_in_two_steps, **real), CALM),
+    ("processes: a lock of one process", functools.partial(races_only, under_a_lock_of_one_process, **real), CALM),
+    ("processes: a lock file", functools.partial(check_handler, under_a_lock_file, **real), CALM),
+    ("processes: an async race", functools.partial(races_only, reads_then_writes, **real), CALM),
+    ("processes: half a transfer", lambda **o: check_rule(lambda w: transfer(w, False), **real, **o), "there is 90 in all"),
+] * hasattr(os, "fork")
 RIGHT = [
     ("a handler with an inbox", functools.partial(check_handler, with_an_inbox)),
     ("a handler that sets a value", functools.partial(check_handler, sets_a_value)),
@@ -787,7 +859,16 @@ RIGHT = [
     ("a hold that keeps its end", lambda **o: check_booking(hold_keeps_its_end, hold_for=600, **o)),
     ("a seat confirmed late", lambda **o: check_booking(lambda w: seats(w, confirm_late), hold_for=600, **o)),
     ("a transfer in one piece", lambda **o: check_rule(lambda w: transfer(w, True), **o)),
-]
+    ("a lock file, without `kill -9`", functools.partial(check_handler, under_a_lock_file)),
+] + [
+    ("processes: a handler with an inbox", functools.partial(check_handler, with_an_inbox, **real)),
+    ("processes: a handler that sets a value", functools.partial(check_handler, sets_a_value, **real)),
+    ("processes: a request in one query", functools.partial(once_each, in_one_query, **real)),
+    ("processes: a hold that expires", functools.partial(check_handler, expires, **real)),
+    ("processes: two limits of time", functools.partial(check_handler, reminds_and_expires, **real)),
+    ("processes: a lock that the system frees", functools.partial(once_each, under_a_lock_on_a_file, **real)),
+    ("processes: a transfer in one piece", lambda **o: check_rule(lambda w: transfer(w, True), **real, **o)),
+] * hasattr(os, "fork")
 
 
 def misuse():
@@ -817,6 +898,8 @@ def misuse():
         (lambda: check_job(by_delivery, watch=ME, runs=0), "from 1"),
         (lambda: check_job(by_delivery, watch=ME, seed="12"), "no seed '12'"),
         (lambda: check_job(by_delivery, watch=ME, seed="abc-waits-1"), "no seed 'abc-waits-1'"),
+        (lambda: check_handler(exits_by_itself, watch=ME, seconds=1, **real), "with exit code 3"),
+        (lambda: check_handler(lambda world: (lambda message: None, lambda: threading.Lock()), watch=ME, **real), "pickle"),
     ):
         began = time.monotonic()
         try:

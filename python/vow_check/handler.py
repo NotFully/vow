@@ -3,8 +3,8 @@ import copy
 import itertools
 import sqlite3
 
-from .checks import Message, asked, begin, explore, named, parts, then, turns
-from .explore import Explorer, Hung, World
+from .checks import Message, asked, begin, explore, named, new_world, parts, then, turns
+from .explore import Explorer, Hung
 
 AGAIN = (7200, 7200, 21600)  # what failed comes again after so many seconds
 DAY = 23 * 3600  # code may forget after a day what it has seen, so a longer run says nothing
@@ -12,7 +12,8 @@ GAPS = (0, 60, 3600, 90000)  # between the messages of a calm run, if time matte
 MOST = 300  # calm runs at the times of one run
 
 
-def check_handler(make, *, crashes=True, repeats=True, runs=2000, seconds=10, seed=None, watch=None, workers=3):
+def check_handler(make, *, crashes=True, repeats=True, runs=2000, seconds=10, seed=None, watch=None, workers=3,
+                  processes=False):
     """Checks that crashes, repeats and races leave the same end as no trouble at all. You write no rule.
 
     `make(world)` sets up empty storage and returns `(actions, state)`. An action is a function that takes a `message`
@@ -26,18 +27,25 @@ def check_handler(make, *, crashes=True, repeats=True, runs=2000, seconds=10, se
     With `repeats=False` each message comes only once, like a request to a web page. One that died, raised or returned
     `False` must have done all or nothing. Pass `crashes=False` as well to look at races only.
 
+    With `processes=True` each worker is a process of its own, and dies by a real `kill -9`.
+
     There is no proved core here: calm runs of your own code are the judge, so what it does wrong in calm stays unseen.
     """
     __tracebackhide__ = True  # pytest shows the story, and not our code
-    calm = _Calm(make, repeats)
+    calm = _Calm(make, repeats, processes)
     report = explore(
         lambda: None, make, lambda run: _drive(run, calm, crashes, repeats), runs, seconds, seed, watch, workers,
-        act="handled a message", judge="a calm run of the same messages",
+        act="handled a message", judge="a calm run of the same messages", processes=processes,
     )
     if seed is None and calm.ends and not calm.changed:
         raise RuntimeError("`state()` is always the same as before the first message, so nothing was checked."
-                           " It has to return what your code changes")
+                           " It has to return what your code changes"
+                           + (", and with `processes=True` no worker sees what another keeps in memory" if processes else ""))
     return report
+
+
+def _refuses(answer):
+    return answer is False
 
 
 def _plain(value):
@@ -52,12 +60,11 @@ def _plain(value):
 
 
 def _snapshot(explorer, state):
-    answer, error = asked(explorer, state)
+    answer, error = asked(explorer, lambda: then(state(), _plain))
     if error:
         raise RuntimeError(f"`state` ended with an error of its own: {error!r}") from error
     if answer is None:
         raise RuntimeError("`state` returned nothing. It has to return what your storage holds")
-    answer = _plain(answer)
     try:
         return copy.deepcopy(answer)
     except Exception:  # what can't be copied may still be compared
@@ -67,8 +74,9 @@ def _snapshot(explorer, state):
 class _Calm:
     """The ends of runs where nothing goes wrong. Each is worked out once."""
 
-    def __init__(self, make, repeats):
+    def __init__(self, make, repeats, processes):
         self.make, self.repeats, self.ends, self.changed, self.sure = make, repeats, {}, False, set()
+        self.processes = processes
         self.timely = False  # whether the code ever asked for the time
 
     def end(self, order, times=None, other=False):
@@ -77,7 +85,7 @@ class _Calm:
         times = times or (0,) * (len(order) + 1)
         if not other and (order, times) in self.ends:
             return self.ends[order, times]
-        world = World()
+        world = new_world(self.processes)
         world.now += 12_345_678.9 if other else 0
         began = world.now
         explorer = Explorer(0, world, lambda file: False, 1)
@@ -88,8 +96,8 @@ class _Calm:
 
             def refused(action, name):
                 message = Message(name, f"{'other-' if other else ''}delivery-{next(count)}")
-                answer, error = asked(explorer, lambda: actions[action](message))
-                return error is not None or answer is False
+                answer, error = asked(explorer, lambda: then(actions[action](message), _refuses))
+                return error is not None or answer
 
             left = []
             for each, at in zip(order, times):
@@ -178,8 +186,8 @@ def _drive(run, calm, crashes, repeats):
     def deliver(each, words=""):
         action, name = each
 
-        def ended(answer):
-            if answer is False:
+        def ended(refused):
+            if refused:
                 explorer.note(worker, "returns False")
                 failed.add(each)
                 return
@@ -188,9 +196,9 @@ def _drive(run, calm, crashes, repeats):
             explorer.note(worker, "comes to its end")
 
         message = Message(name, f"delivery-{next(count)}")
-        worker = begin(run, lambda _worker: then(actions[action](message), ended))
+        worker = begin(run, lambda _worker: then(actions[action](message), _refuses), ended)
         on_death, on_error = worker.on_death, worker.on_error
-        came.append((each, worker.thread, run.world.now))
+        came.append((each, worker.who, run.world.now))
         worker.on_death = lambda: (failed.add(each), on_death())
         worker.on_error = lambda error: (failed.add(each), on_error(error))
         what = f", for {named(actions[action])}" if len(actions) > 1 else ""
@@ -223,8 +231,8 @@ def _drive(run, calm, crashes, repeats):
         return
     end = _snapshot(explorer, state)
     seen = {each: set() for each in messages}
-    for each, thread, at in came:
-        seen[each] |= {clock - began for clock in run.world._seen.get(thread, {at})}
+    for each, who, at in came:
+        seen[each] |= {clock - began for clock in run.world._seen.get(who, {at})}
     closest = calm.closest(end, messages, () if repeats else failed, seen, run.world.now - began,
                            bool(run.world._seen))
     if closest is not None:

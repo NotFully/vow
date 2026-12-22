@@ -1,7 +1,7 @@
 """Runs a few workers on somebody's code, one line at a time, and decides who goes next, who dies and what comes twice.
 
-Each worker is a thread. It stops at chosen lines of the code under test, and goes on when the explorer says so. So
-only one of them runs at a time, unless one waits for a lock that another holds.
+Each worker is a thread, or a process if you ask for that. It stops at chosen lines of the code under test, and goes on
+when the explorer says so. So only one of them runs at a time, unless one waits for a lock that another holds.
 """
 import ast
 import asyncio
@@ -9,17 +9,24 @@ import ctypes
 import functools
 import gc
 import inspect
+import mmap
+import multiprocessing.connection
 import os
 import pathlib
+import pickle
 import queue
 import random
 import shutil
+import signal
+import struct
 import sys
 import tempfile
 import threading
 import time
+import warnings
 
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
+SLOWER = 0.03  # the same for a process, which takes longer to answer
 HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
 ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders of the runs
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
@@ -120,14 +127,40 @@ class World:
             shutil.rmtree(self._folder, ignore_errors=True)
 
 
+class SharedWorld(World):
+    """The same for workers that are processes: they all see one clock."""
+
+    def __init__(self):
+        self._memory = mmap.mmap(-1, 8)
+        super().__init__()
+        self.folder  # or each process would make one of its own
+
+    @property
+    def now(self):
+        return struct.unpack("d", self._memory[:8])[0]
+
+    @now.setter
+    def now(self, value):
+        self._memory[:8] = struct.pack("d", value)
+
+
 class Worker:
-    def __init__(self, explorer, name, action, seed, traced):
+    def __init__(self, explorer, name, action, finished, seed, traced):
         self.explorer, self.name, self.action, self.traced = explorer, name, action, traced
+        self.finished = finished
         self.random, self.order, self.go = random.Random(seed), None, threading.Semaphore(0)
         self.state, self.place, self.dead, self.ending = "ready", None, False, None
         self.just_came = False  # to this line, so that its first query needs no stop of its own
         self.on_death, self.on_error = lambda: None, lambda error: None
         self.thread = threading.Thread(target=self._run, name=f"vow-check {name}", daemon=True)
+        self.who = self.thread  # under this name the world notes what the clock said
+
+    def begin(self):
+        self.thread.start()
+
+    def tell(self, order):
+        self.order, self.state = order, "running"
+        self.go.release()
 
     def awaits(self):
         """Whether its event loop has nothing to do but wait."""
@@ -145,7 +178,9 @@ class Worker:
                 sys.settrace(self._trace)
             result = self.action(self)
             if inspect.iscoroutine(result):
-                asyncio.run(result)
+                result = asyncio.run(result)
+            if self.finished:
+                self.finished(result)
         except (Crash, Stopped):
             pass
         except BaseException as error:  # the code under test may raise what it likes: its job just isn't done
@@ -155,7 +190,7 @@ class Worker:
         finally:
             sys.settrace(None)
             sys.setprofile(None)
-            self.action = None
+            self.action = self.finished = None
             if self.dead:
                 gc.collect()  # closes what the dead worker had open, such as a transaction, as the death of a process does
             self._say("ended")
@@ -214,10 +249,133 @@ class Worker:
             raise self.ending
 
 
+class Process(Worker):
+    """A worker that is a process, and dies by a real `kill -9`: no `finally` runs, and what it kept in memory is gone."""
+
+    def begin(self):
+        self.who = self
+        self.pipe, child = multiprocessing.connection.Pipe()
+        for stream in (sys.stdout, sys.stderr):
+            if stream:
+                stream.flush()  # or the child would print it once more
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)  # about threads, which this explorer has none of
+            self.pid = os.fork()
+        if not self.pid:
+            self._live(child)
+        child.close()
+        try:
+            os.setpgid(self.pid, self.pid)  # the child does it too, whoever comes first
+        except OSError:
+            pass
+
+    def tell(self, order):
+        self.order = order
+        if order == "go":
+            self.state = "running"
+            try:
+                self.pipe.send((self.explorer.stops, self.explorer.salt))
+            except OSError:
+                pass  # it is gone, which `hear` finds out
+            return
+        self.kill()
+        if order == "die":
+            self.dead = True
+            self.on_death()
+
+    def kill(self):
+        """Ends it, and the programs that it started. Says how it ended."""
+        self.state = "ended"
+        self.pipe.close()
+        try:
+            os.killpg(self.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        try:
+            return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
+        except ChildProcessError:
+            return None  # somebody else asked first
+
+    def hear(self):
+        """Takes in what the process says."""
+        try:
+            state, self.place, files, seen, result, error = self.pipe.recv()
+        except (EOFError, OSError):
+            code = self.kill()
+            how = f"signal {-code}" if code and code < 0 else f"exit code {code}"
+            self.on_error(_error("ProcessEnded", f"the process ended by itself, with {how}", False))
+            return
+        self.explorer.files |= files
+        if seen:
+            self.explorer.world._seen.setdefault(self, set()).update(seen)
+        self.state = state
+        if state == "ended":
+            self.kill()
+            if error:
+                self.on_error(_error(*error))
+            elif self.finished:
+                self.finished(pickle.loads(result))
+
+    # The rest of this class runs in the process.
+    def _live(self, pipe):
+        try:
+            os.setpgid(0, 0)
+            for worker in (self, *self.explorer.live):
+                worker.pipe.close()  # or they wouldn't notice the end of the parent
+            self.pipe, self.thread = pipe, threading.current_thread()
+            asyncio._set_running_loop(None)  # the parent's, if the test itself is async
+            self.explorer.world._seen.clear()
+            self.explorer.files.clear()
+            self._wait()
+            result = error = None
+            try:
+                if self.traced:
+                    sys.setprofile(self._query)
+                    sys.settrace(self._trace)
+                result = self.action(self)
+                if inspect.iscoroutine(result):
+                    result = asyncio.run(result)
+                sys.settrace(None)
+                sys.setprofile(None)
+                result = pickle.dumps(result if self.finished else None)
+            except BaseException as raised:
+                sys.settrace(None)
+                sys.setprofile(None)
+                result, error = None, (type(raised).__name__, str(raised), isinstance(raised, AssertionError))
+            for stream in (sys.stdout, sys.stderr):
+                if stream:
+                    stream.flush()
+            self._say("ended", result, error)
+        finally:
+            os._exit(0)  # never back into the test
+
+    def _say(self, state, result=None, error=None):
+        seen = self.explorer.world._seen
+        self.pipe.send((state, self.place, self.explorer.files, set().union(*list(seen.values())), result, error))
+        seen.clear()
+
+    def _wait(self):
+        try:
+            self.explorer.stops, self.explorer.salt = self.pipe.recv()
+        except (EOFError, OSError):
+            os._exit(1)  # the test is over, or was killed
+
+    def pause(self, now=True):
+        if threading.current_thread() is self.thread:
+            self._say("paused")
+            self._wait()
+
+
+def _error(name, text, asserted):
+    """An error of another process. The real one may hold what can't travel, such as a connection."""
+    return type(name, (AssertionError if asserted else Exception,), {})(text)
+
+
 class Explorer:
     """One run, which its seed decides."""
 
     def __init__(self, seed, world, watched, workers):
+        self.processes = isinstance(world, SharedWorld)
         self.random, self.world, self.watched, self.limit = random.Random(seed), world, watched, workers
         self.stops = self.random.choice([0.05, 0.2, 0.5])
         self.news, self.live, self.count = queue.Queue(), [], 0
@@ -250,26 +408,37 @@ class Explorer:
             if not mine or mine[-1][2] != before.place:
                 self.note(before, "stands still")
 
-    def start(self, action, traced=True):
+    def start(self, action, finished=None, traced=True):
+        """A new worker, who begins when somebody resumes it. `finished` gets what the action returns, and runs here
+        even if the worker is another process."""
         self.count += 1
-        worker = Worker(self, f"worker {self.count}", action, self.random.random(), traced)
+        kind = Process if self.processes else Worker
+        worker = kind(self, f"worker {self.count}", action, finished, self.random.random(), traced)
+        worker.begin()
         self.live.append(worker)
-        worker.thread.start()
         return worker
 
     def resume(self, worker, order="go"):
         """Lets it run to its next stop, or until it seems to wait for somebody else."""
         if order != "stop":
             self._switch(worker)
-        worker.order, worker.state = order, "running"
-        worker.go.release()
-        self._listen(worker, PATIENCE)
+        worker.tell(order)
+        self._listen(worker, SLOWER if self.processes else PATIENCE)
 
     def _listen(self, worker, patience):
         end = time.monotonic() + patience
         while worker.state == "running":
+            left = max(end - time.monotonic(), 0.0001)
+            if self.processes:
+                those = {each.pipe: each for each in self.live if each.state == "running"}
+                heard = multiprocessing.connection.wait(those, left)
+                for pipe in heard:
+                    those[pipe].hear()
+                if not heard:
+                    break
+                continue
             try:
-                self.news.get(timeout=max(end - time.monotonic(), 0.0001))
+                self.news.get(timeout=left)
             except queue.Empty:
                 break
         self.live = [each for each in self.live if each.state != "ended"]
@@ -281,15 +450,22 @@ class Explorer:
         return [worker for worker in self.live if worker.state in ("ready", "paused")]
 
     def _hung(self):
-        return GIVEN_UP if self.died else HUNG
+        return GIVEN_UP if self.died and not self.processes else HUNG
 
     def wait(self):
         """Gives those who wait for each other some time."""
-        self._listen(self.live[0], PATIENCE)
+        running = [worker for worker in self.live if worker.state == "running"]
+        if running:
+            self._listen(running[0], PATIENCE)
 
     def finish(self, order="go", until=lambda: False):
         """Lets everybody end. Code that polls for a lease of a dead worker gets an hour of the clock at each of its
         later stops, so that the lease ends; code that still doesn't end hangs."""
+        if self.processes and order == "stop":
+            for worker in self.live:
+                worker.tell("stop")
+            self.live = []
+            return
         quiet, turns, told = time.monotonic() + self._hung(), 0, set()
         while self.live and not until():
             ready = sorted(self.waiting(), key=lambda worker: worker not in self.at_work)
