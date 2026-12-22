@@ -99,6 +99,23 @@ def _words(data):
     return f"`{text[:57] + '...' if len(text) > 60 else text}`"
 
 
+def _whole(data):
+    """Whether these are whole messages of Postgres, after which the client can only wait for the answer. All else, and
+    a pipeline in pieces, is for `QUIET` to tell."""
+    if data in GOODBYES:
+        return True
+    if data[:1] == b"\0":  # the first words of a connection, or a question about encryption
+        return data[4:6] in (b"\0\3", b"\4\xd2") and int.from_bytes(data[:4], "big") == len(data)
+    at, kinds = 0, b""
+    while at < len(data):
+        size = int.from_bytes(data[at + 1:at + 5], "big")
+        if data[at] not in b"BCDEFHPQSp" or size < 4:
+            return False
+        kinds += data[at:at + 1]
+        at += 1 + size
+    return at == len(data) and (kinds in (b"Q", b"p") or len(kinds) > 1 and kinds.find(b"S") == len(kinds) - 1)
+
+
 def _shut(*ends):
     """Ends the connection for good, also if a forked process has a copy of the socket."""
     for end in ends:
@@ -134,7 +151,7 @@ class _Link:
                 if not data:
                     target.shutdown(socket.SHUT_WR)
                     return
-                if source is self.client and not self.asked:
+                if source is self.client and not self.asked and not _whole(data):
                     data += self._rest()
                 if cuts(data):
                     self.proxy.cutter.cut(self.proxy.address, self.fate, self.request)
