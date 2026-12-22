@@ -69,6 +69,7 @@ class _Calm:
 
     def __init__(self, make, repeats):
         self.make, self.repeats, self.ends, self.changed, self.sure = make, repeats, {}, False, set()
+        self.timely = False  # whether the code ever asked for the time
 
     def end(self, order, times=None, other=False):
         """The state after these (action, message) one at a time. `times` says when each comes, and when the state is
@@ -110,6 +111,7 @@ class _Calm:
             finally:
                 world._close()
         self.changed = self.changed or bool(before != end)
+        self.timely = self.timely or bool(world._seen)
         if not other:
             self.ends[order, times] = end
         return end
@@ -133,9 +135,9 @@ class _Calm:
                 if all(each in order or each in optional for each in messages):
                     yield order
 
-    def closest(self, end, messages, optional, seen, now):
+    def closest(self, end, messages, optional, seen, now, timely):
         """None if some calm run ends so, or else the end that looks most like it. `seen` holds what the clock said to
-        each message, and `now` what it says in the end."""
+        each message, and `now` what it says in the end. `timely` says whether anybody asked it."""
         orders = list(self.orders(messages, optional))
         if len(self.sure) < 6:
             self.be_sure(orders[0])
@@ -148,7 +150,8 @@ class _Calm:
             for times in itertools.product(*(sorted(seen[each]) for each in order)) if list(times) == sorted(times))
         apart = ((order, tuple(itertools.accumulate((0, *gaps)))) for order in orders
                  for gaps in itertools.product(GAPS, repeat=len(order)))
-        if any(self.end(*each) == end for each in itertools.chain(itertools.islice(real, MOST), apart)):
+        others = itertools.chain(itertools.islice(real, MOST), apart) if timely or self.timely else ()
+        if any(self.end(*each) == end for each in others):
             return None
         return max((self.end(order) for order in orders), key=lambda calm: _same(repr(calm), repr(end)))
 
@@ -222,7 +225,8 @@ def _drive(run, calm, crashes, repeats):
     seen = {each: set() for each in messages}
     for each, thread, at in came:
         seen[each] |= {clock - began for clock in run.world._seen.get(thread, {at})}
-    closest = calm.closest(end, messages, () if repeats else failed, seen, run.world.now - began)
+    closest = calm.closest(end, messages, () if repeats else failed, seen, run.world.now - began,
+                           bool(run.world._seen))
     if closest is not None:
         run.broken = ("The end is one that no calm run gives.\n"
                       f"  It is           {_near(end, closest)}\n  One at a time:  {_near(closest, end)}")

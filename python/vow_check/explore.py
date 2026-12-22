@@ -21,6 +21,7 @@ import time
 
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
 HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
+ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders of the runs
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
 QUERIES = {"execute", "executemany", "executescript", "commit", "sendall"}  # what a database or its client calls in C
 GIVEN_UP = 0.3  # the same after a death, since the dead one may have kept a lock that a real death would free
@@ -80,6 +81,17 @@ def headers_of_with(file):
     return frozenset(line for node in found for line in range(node.lineno, max(node.body[0].lineno, node.lineno + 1)))
 
 
+def in_memory():
+    """A folder in memory, if this computer has one with room. Each run makes a new database, and disks are slow at that.
+    None stands for the usual place, also if TMPDIR names one."""
+    try:
+        if not os.environ.get("TMPDIR") and os.access("/dev/shm", os.W_OK) and shutil.disk_usage("/dev/shm").free > ROOM:
+            return "/dev/shm"
+    except OSError:
+        pass
+    return None
+
+
 class World:
     """What outlives a worker: a clock that the explorer moves, and an empty folder for a database or files."""
 
@@ -100,7 +112,7 @@ class World:
     @property
     def folder(self):
         if self._folder is None:
-            self._folder = pathlib.Path(tempfile.mkdtemp(prefix="vow-check-"))
+            self._folder = pathlib.Path(tempfile.mkdtemp(prefix="vow-check-", dir=in_memory()))
         return self._folder
 
     def _close(self):
