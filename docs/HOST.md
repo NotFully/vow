@@ -27,7 +27,7 @@ Never treat work like a short call. A job that kills its worker would start agai
 
 ## The journal
 
-[`vow_journal.py`](../python/vow_journal.py) keeps rules 1 to 3 with SQLite, and helps with 4 and 5: `redo` says whether an effect may be repeated, `overtakes` names the answer that means yes to a stop, and `begin` says whether to perform an effect now. `undone`, `overtaken` and `declined` list what a person has to look at.
+[`vow_journal.py`](../python/vow_journal.py) keeps rules 1 to 3 with SQLite, and helps with 4 and 5: `redo` says whether an effect may be repeated, `overtakes` names the answer that means yes to a stop, `performs` names the effects that your host performs, so that `undone` shows them even if a crash came before `begin`, and `begin` says whether to perform an effect now. `undone`, `overtaken` and `declined` list what a person has to look at.
 
 ```python
 from vow_client import Core
@@ -69,6 +69,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":

@@ -24,12 +24,15 @@ class Journal:
     With `redo`, an effect may be performed again under its key, so it stays in `undone` until `finish`, and holds up
     newer commands. That is only for short calls to somebody who knows a repeated key. Without, `begin` says yes only
     once, nothing is ever performed again, and newer commands to the core have to deal with what a crash left open.
+
+    `performs` names the effects that the host performs, such as {"send_back"}. The others are only answers, and are
+    never undone. Without `redo`, give it, or `undone` can't show an effect that was decided on and never begun.
     """
 
-    VERSION = 3
+    VERSION = 4
 
-    def __init__(self, path, core, redo, timeout=30, clock=time.time):
-        self.core, self.redo, self.clock = core, redo, clock
+    def __init__(self, path, core, redo, timeout=30, clock=time.time, performs=None):
+        self.core, self.redo, self.clock, self.performs = core, redo, clock, performs
         self.db = sqlite3.connect(path, isolation_level=None, timeout=timeout)
         self._in_transaction(self._prepare)
 
@@ -65,7 +68,7 @@ class Journal:
                 self.db.execute("ROLLBACK")
             raise
 
-    def tell(self, process, start, command, source=None, overtakes=None):
+    def tell(self, process, start, command, source=None, overtakes=None, ends=None):
         """The core's decision on this command.
 
         `start` is fixed by the first command: a process whose price could change would answer for another past. Give
@@ -77,8 +80,19 @@ class Journal:
         `overtakes` is for a stop or a revocation, and names the answer that means yes to it, such as "revoked". If the
         core gives that answer, older effects are called off: those that nobody has begun, for good, and the others as
         "overtaken", since they may have happened or may still happen. If it doesn't, nothing is called off.
+
+        `ends` is for a command that says how an older effect went: that decision, and its outcome for each answer of
+        the core, such as (decision, {"done": "done"}). It is noted together with the command, so a crash can't come
+        between them. After an answer that isn't named, the outcome stays as it was.
         """
-        return self._in_transaction(lambda: self._tell(process, start, command, source, overtakes))
+
+        def action():
+            decision = self._tell(process, start, command, source, overtakes)
+            if ends and decision.new and decision.effect[0] in ends[1]:
+                self.finish(ends[0], ends[1][decision.effect[0]])
+            return decision
+
+        return self._in_transaction(action)
 
     def _tell(self, process, start, command, source, overtakes):
         me = (self.core.name, process)
@@ -98,9 +112,10 @@ class Journal:
         if seen:
             return Decision(seen[2], process, effect, False)
         key = uuid.uuid4().hex
+        outcome = "open" if self.performs is None or effect[0] in self.performs else "answer"
         self.db.execute(
-            "INSERT INTO vow_commands (core, process, source, command, effect, key, outcome, at) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)",
-            (*me, source, command, " ".join(map(str, effect)), key, self.clock()),
+            "INSERT INTO vow_commands (core, process, source, command, effect, key, outcome, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (*me, source, command, " ".join(map(str, effect)), key, outcome, self.clock()),
         )
         return Decision(key, process, effect, True)
 
@@ -156,9 +171,10 @@ class Journal:
         )
 
     def undone(self, process=None):
-        """What may not have been performed, oldest first. With `redo`, perform it. Without, it was begun and never
-        finished, and a person has to look."""
-        return self._with("outcome IN ('open', 'begun')" if self.redo else "outcome = 'begun'", process)
+        """What may not have been performed, oldest first. With `redo`, perform it. Without, a person has to look, unless
+        a worker is still at it."""
+        known = self.redo or self.performs is not None
+        return self._with("outcome IN ('open', 'begun')" if known else "outcome = 'begun'", process)
 
     def overtaken(self, process=None):
         """What was begun before a stop, and may have happened all the same. A person has to look."""

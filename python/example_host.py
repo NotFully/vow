@@ -19,18 +19,39 @@ def refund(journal, ticket, price, provider, bank):
 
     `provider` has to say yes again about a ticket that it has already taken back.
     `bank` says whether the money left. If it can't tell, it should say no, and a person will look.
+    The journal needs `performs={"send_back"}`. Then `journal.undone()` lists each try that a person has to look at.
     """
-    command = "next"
+    command, ends = "next", None
     while True:
-        effect = journal.tell(ticket, f"external {price}", command).effect
+        decision = journal.tell(ticket, f"external {price}", command, ends=ends)
+        effect, ends = decision.effect, None
         if effect[0] == "ask_provider":
             command = "provider_accepted" if provider(ticket) else "provider_refused"
         elif effect[0] == "send_back":
-            command = "bank_done" if bank(ticket, effect[2]) else "bank_failed"
+            if not journal.begin(decision):
+                command = "next"  # a person was faster, and has settled this try
+            elif bank(ticket, effect[2]):
+                command, ends = "bank_done", (decision, SENT)
+            else:
+                command = "bank_failed"  # and it stays undone, for a person
         elif effect[0] == "go_on":
             command = "next"
         else:
             return effect  # done, refused, or check_by_hand with the number of the try
+
+
+# If the core still wants a person to look, because somebody has said before that no money left, the try is undone again.
+SENT = {"done": "done", "check_by_hand": "begun"}
+
+
+def settle(journal, decision, sent):
+    """A person has looked at a try from `journal.undone()`, and is sure whether it sent the money, or ever will.
+
+    If it didn't, `refund` may try again. If the answer is check_by_hand, there is still something to look at.
+    """
+    command = "bank_done" if sent else f"not_sent {decision.effect[1]}"
+    ends = (decision, SENT if sent else {"go_on": "not sent", "done": "done"})
+    return journal.tell(decision.process, None, command, ends=ends).effect
 
 
 def order(journal, name, due, command, source, shop):
@@ -100,6 +121,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":
@@ -119,7 +141,7 @@ def revoke(journal, name):
 
 def main():
     folder = tempfile.TemporaryDirectory()
-    refunds = Journal(pathlib.Path(folder.name) / "refunds.db", Core("refund"), redo=False)
+    refunds = Journal(pathlib.Path(folder.name) / "refunds.db", Core("refund"), redo=False, performs={"send_back"})
     sent = []
 
     def bank(ticket, amount):
@@ -134,10 +156,12 @@ def main():
     except ConnectionError as error:
         print("A1: crash:", error)
     print("A1 again:", *refund(refunds, "A1", 5000, yes, bank))
+    (stuck,) = refunds.undone()
+    print("A1, a person finds the money at the bank:", *settle(refunds, stuck, sent=True))
     print("A2:", *refund(refunds, "A2", 700, yes, bank))
     print("A2 again:", *refund(refunds, "A2", 700, yes, bank))
     print("A3, which the bank declines:", *refund(refunds, "A3", 700, yes, bank))
-    assert sent == ["A1", "A2", "A3"]
+    assert sent == ["A1", "A2", "A3"] and [d.process for d in refunds.undone()] == ["A3"]
 
     orders, bought = Journal(pathlib.Path(folder.name) / "orders.db", Core("order"), redo=True), {}
 
@@ -171,7 +195,7 @@ def main():
     print("C1 again:", *work(jobs, "C1", 3, convert, lease=60))
     assert tries == [1, 2]
 
-    actions, deployed = Journal(pathlib.Path(folder.name) / "actions.db", Core("approval"), redo=False), []
+    actions, deployed = Journal(pathlib.Path(folder.name) / "actions.db", Core("approval"), redo=False, performs={"execute"}), []
     question = act(actions, "deploy 42", lambda: deployed.append(42))
     print("deploy 42:", *question)
     actions.tell("deploy 42", None, f"approve {question[1]}", "ann:click-1")

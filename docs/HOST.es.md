@@ -27,7 +27,7 @@ No trates nunca un trabajo como una llamada corta. Una tarea que mata a su worke
 
 ## El diario
 
-[`vow_journal.py`](../python/vow_journal.py) cumple las reglas 1 a 3 con SQLite y ayuda con la 4 y la 5: `redo` dice si un efecto se puede repetir, `overtakes` nombra la respuesta que significa sí a una parada y `begin` dice si hay que ejecutar un efecto ahora. `undone`, `overtaken` y `declined` enumeran lo que debe revisar una persona.
+[`vow_journal.py`](../python/vow_journal.py) cumple las reglas 1 a 3 con SQLite y ayuda con la 4 y la 5: `redo` dice si un efecto se puede repetir, `overtakes` nombra la respuesta que significa sí a una parada, `performs` nombra los efectos que ejecuta tu host, para que `undone` los muestre aunque el fallo ocurra antes de `begin`, y `begin` dice si hay que ejecutar un efecto ahora. `undone`, `overtaken` y `declined` enumeran lo que debe revisar una persona.
 
 ```python
 from vow_client import Core
@@ -69,6 +69,7 @@ def act(journal, name, do):
     """Does an action once somebody has said yes. The answer is what to show: a question, or that it is done.
 
     If this dies, the yes is used up, and nothing is done again: `journal.undone()` says what may be half done.
+    For that the journal needs `performs={"execute"}`.
     """
     decision = journal.tell(name, "approval", "run")
     if decision.effect[0] != "execute":
