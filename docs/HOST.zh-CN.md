@@ -47,6 +47,18 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
+SQLite 把日志放在一台机器上，并且会锁住整个文件。如果工作进程分布在多台机器上，[`vow_postgres.py`](../python/vow_postgres.py) 通过 psycopg 3 在 Postgres 中保存同样的日志，每次只锁一个流程：
+
+```python
+import psycopg
+from vow_postgres import PostgresJournal
+
+db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
+jobs = PostgresJournal(db, Core("job"), redo=False)
+```
+
+如果连接断开，没有人知道最后一次调用是否已经保存。所以请捕获这个错误，打开一个新的日志，并让宿主从头开始，就像崩溃之后一样。日志会拒绝设置了 `synchronous_commit = off` 的 Postgres，因为它可能在钱已经转出之后忘记决定。异步副本接管时也可能发生同样的事。
+
 下面是任务的完整宿主，取自 [`example_host.py`](../python/example_host.py)。退款、订单、订阅、审批和智能体的宿主也在其中。
 
 ```python

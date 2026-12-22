@@ -2,7 +2,8 @@
 
 `tell` stores a command, asks the core and stores its decision in one transaction, which locks out every other
 writer. So two workers never get the same decision, and a crash never loses one. SQLite has one lock for the
-whole file, so a slow core holds up every process, until `timeout` seconds have passed. `vow_postgres.py` keeps them in Postgres.
+whole file, so a slow core holds up every process, until `timeout` seconds have passed. `vow_postgres.py` has the same
+journal in Postgres, which locks only one process at a time.
 """
 import collections
 import sqlite3

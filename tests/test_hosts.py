@@ -54,8 +54,8 @@ if POSTGRES:
     class Journal(vow_postgres.PostgresJournal):  # noqa: F811
         """Takes a path, like the journal in SQLite, so that every test below can run on both."""
 
-        def __init__(self, path, *words, **more):
-            db = connect(schema_of(path))
+        def __init__(self, path, *words, address=None, **more):
+            db = connect(schema_of(path), address)
             if db.execute("SELECT to_regnamespace(%s)", (schema_of(path),)).fetchone() == (None,):
                 try:
                     db.execute(f"CREATE SCHEMA {schema_of(path)}")
@@ -763,8 +763,9 @@ class Notes:
         return [what for (what,) in self._run("SELECT what FROM notes ORDER BY what")]
 
 
-def opener(world, core, redo=False, performs=None, kind=Journal):
+def opener(world, core, redo=False, performs=None, kind=None):
     """Opens the same journal for each worker, on the checker's clock."""
+    kind = kind or getattr(world, "kind", Journal)
     return lambda: kind(world.folder / "journal.db", Core(core), redo, clock=world.clock, performs=performs)
 
 
@@ -825,6 +826,35 @@ def orders_killed(world):
         order(opened(), message.id, 5000, "pay 7 5000", f"bank:{message.id}", shop)
 
     return handle, bought.all
+
+
+def cut(host):
+    """The same host, and its connections to Postgres are cut too. The worker starts again, as HOST.md says."""
+
+    def make(world):
+        address = world.proxy(POSTGRES.rpartition("@")[2].partition("/")[0])
+
+        class Cut(Journal):
+            def __init__(self, *words, **more):
+                super().__init__(*words, address=address, **more)
+
+        world.kind = Cut
+        works, rule = host(world)
+
+        def again(work):
+            def patient(message):
+                for left in (4, 3, 2, 1, 0):
+                    try:
+                        return work(message)
+                    except psycopg.OperationalError:
+                        if not left:
+                            raise
+
+            return patient
+
+        return [again(work) for work in works] if isinstance(works, list) else again(works), rule
+
+    return make
 
 
 def outcomes(journal, outcome, effect):
@@ -889,18 +919,27 @@ def look_further(full):
     """vow-check stops the workers at any line, brings messages again and lets time pass. The last two have to fail."""
     options = {"watch": [example_host, *JOURNALS], "seconds": SECONDS if full else 10}
     killed = options | {"processes": True}
+    checks = [
+        ("job host", lambda: check_job(job_once(), limit=3, **options)),
+        ("job host, by kill -9", lambda: check_rule(job_killed, **killed)),
+        ("refund host, by kill -9", lambda: check_rule(refund_killed({"send_back"}), **killed)),
+        ("approval host, by kill -9", lambda: check_rule(action_killed, **killed)),
+        ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
+        ("subscription host, by kill -9", lambda: check_rule(bills_killed, **killed)),
+        ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
+        ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
+    ]
+    if POSTGRES:
+        checks += [
+            ("refund host, by cut connections", lambda: check_rule(cut(refund_killed({"send_back"})), **options)),
+            ("approval host, by cut connections", lambda: check_rule(cut(action_killed), **options)),
+            ("order host, by cut connections", lambda: check_handler(cut(orders_killed), **options)),
+            ("subscription host, by cut connections", lambda: check_rule(cut(bills_killed), **options)),
+            ("agent host, by cut connections", lambda: check_rule(cut(agent_killed), **options)),
+        ]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", TooFewRuns)  # a slow machine is no bug, so it is only printed
-        for name, check in [
-            ("job host", lambda: check_job(job_once(), limit=3, **options)),
-            ("job host, by kill -9", lambda: check_rule(job_killed, **killed)),
-            ("refund host, by kill -9", lambda: check_rule(refund_killed({"send_back"}), **killed)),
-            ("approval host, by kill -9", lambda: check_rule(action_killed, **killed)),
-            ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
-            ("subscription host, by kill -9", lambda: check_rule(bills_killed, **killed)),
-            ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
-            ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
-        ]:
+        for name, check in checks:
             report = check()
             places = "every place" if report.complete else "not yet every place"
             print(f"[ok] vow-check, {name}, {places}: {report}", flush=True)

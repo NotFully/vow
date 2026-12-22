@@ -47,6 +47,18 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
+SQLite держит журнал на одной машине и блокирует весь файл. Если воркеры работают на разных машинах, [`vow_postgres.py`](../python/vow_postgres.py) ведет такой же журнал в Postgres через psycopg 3 и блокирует только один процесс за раз:
+
+```python
+import psycopg
+from vow_postgres import PostgresJournal
+
+db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
+jobs = PostgresJournal(db, Core("job"), redo=False)
+```
+
+Если соединение оборвалось, никто не знает, записался ли последний вызов. Поэтому поймай ошибку, открой новый журнал и запусти хост с начала, как после сбоя. Postgres с `synchronous_commit = off` журнал не примет: он может забыть решение, когда деньги уже ушли. То же может случиться, если главным становится асинхронная реплика.
+
 Вот весь хост для задачи из [`example_host.py`](../python/example_host.py). Рядом лежат хосты для возврата, заказа, подписки, согласования и агента.
 
 ```python

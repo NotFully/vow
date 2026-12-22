@@ -47,6 +47,18 @@ jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
+SQLite keeps the journal on one machine, and locks the whole file. For workers on many machines, [`vow_postgres.py`](../python/vow_postgres.py) keeps the same journal in Postgres, with psycopg 3, and locks only one process at a time:
+
+```python
+import psycopg
+from vow_postgres import PostgresJournal
+
+db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
+jobs = PostgresJournal(db, Core("job"), redo=False)
+```
+
+If the connection is lost, nobody knows whether the last call was stored. So catch the error, open a new journal and start the host again from its beginning, as after a crash. A Postgres with `synchronous_commit = off` is refused, since it may forget a decision after the money has left. The same can happen when an asynchronous replica takes over.
+
 This is the whole host of a job, from [`example_host.py`](../python/example_host.py). Hosts for a refund, an order, a subscription, an approval and an agent are beside it.
 
 ```python
