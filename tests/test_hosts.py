@@ -766,6 +766,8 @@ class Notes:
 def opener(world, core, redo=False, performs=None, kind=None):
     """Opens the same journal for each worker, on the checker's clock."""
     kind = kind or getattr(world, "kind", Journal)
+    if POSTGRES:
+        drop_all()  # what earlier runs have left would fill the disk
     return lambda: kind(world.folder / "journal.db", Core(core), redo, clock=world.clock, performs=performs)
 
 
