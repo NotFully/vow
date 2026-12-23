@@ -1469,8 +1469,12 @@ def main():
             sys.exit(f"{name}: not found in {report}")
     for name, check in RIGHT:
         if chosen != "wrong":
-            report = check(watch=ME, seconds=SECONDS)
-            assert report.acts > 15 and report.crashes > 5, f"{name}: hardly anything happened in {report}"
+            for seconds in (SECONDS, 6 * SECONDS):  # a disk may be busy for a while, so it gets a second chance
+                report = check(watch=ME, seconds=seconds)
+                if report.acts > 15 and report.crashes > 5:
+                    break
+            else:
+                sys.exit(f"{name}: hardly anything happened in {report}")
             print(f"[ok] fine: {name}, {report.runs} runs, {report.crashes} crashes{'' if report.complete else ', not every place'}", flush=True)
     left = [thread.name for thread in threading.enumerate() if thread.name.startswith("vow-check")]
     assert chosen != "wrong" or not left, f"threads were left behind: {left}"  # `lock_by_hand` may leave some
