@@ -311,6 +311,8 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 Каждый процесс — ещё и программа: она читает команды текстом и печатает действия, так что вызвать её можно из любого языка. Для Python есть небольшой [клиент](../python/vow_core):
 
+Доказанные программы и журнал для Python на Linux x86-64: `pip install vow-core`.
+
 ```python
 from vow_core import Core
 

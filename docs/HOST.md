@@ -38,6 +38,8 @@ Never treat work like a short call. A job that kills its worker would start agai
 
 [`vow_core.Journal`](../python/vow_core/journal.py) keeps rules 1 to 3 with SQLite, and helps with 4 and 5: `redo` says whether an effect may be repeated, `overtakes` names the answer that means yes to a stop, `performs` names the effects that your host performs, so that `undone` shows them even if a crash came before `begin`, and `begin` says whether to perform an effect now. `undone`, `overtaken` and `declined` list what a person has to look at.
 
+Install it with `pip install vow-core`, or `pip install "vow-core[postgres]"` for the one in Postgres.
+
 ```python
 from vow_core import Core, Journal
 

@@ -311,6 +311,8 @@ To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.
 
 Each process is also a program that reads commands as text and prints effects, so any language can call it. There is a small [Python client](python/vow_core):
 
+The proved programs and a journal for Python, on x86-64 Linux: `pip install vow-core`.
+
 ```python
 from vow_core import Core
 

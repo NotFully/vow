@@ -311,6 +311,8 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 每个流程同时也是一个程序，它以文本读取命令并输出动作，因此任何语言都能调用。这里有一个小巧的 [Python 客户端](../python/vow_core)：
 
+在 x86-64 Linux 上，用 `pip install vow-core` 即可安装经过证明的程序和 Python 日志。
+
 ```python
 from vow_core import Core
 

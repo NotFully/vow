@@ -311,6 +311,8 @@ Para revisar un ejemplo, lee primero las líneas `ensures` de `src/main.rt` y lu
 
 Cada proceso es también un programa que lee comandos como texto e imprime efectos, así que puedes llamarlo desde cualquier lenguaje. Hay un pequeño [cliente de Python](../python/vow_core):
 
+Los programas demostrados y un diario para Python, en Linux x86-64: `pip install vow-core`.
+
 ```python
 from vow_core import Core
 

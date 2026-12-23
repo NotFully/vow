@@ -38,6 +38,8 @@ Nunca trate um trabalho como uma chamada curta. Uma tarefa que mata o seu worker
 
 [`vow_core.Journal`](../python/vow_core/journal.py) cumpre as regras 1 a 3 com SQLite e ajuda com a 4 e a 5: `redo` diz se um efeito pode ser repetido, `overtakes` nomeia a resposta que significa sim a uma parada, `performs` nomeia os efeitos que o seu host executa, para que `undone` os mostre mesmo se a falha ocorrer antes de `begin`, e `begin` diz se é para executar um efeito agora. `undone`, `overtaken` e `declined` listam o que uma pessoa precisa verificar.
 
+Instale com `pip install vow-core`, ou com `pip install "vow-core[postgres]"` para o do Postgres.
+
 ```python
 from vow_core import Core, Journal
 

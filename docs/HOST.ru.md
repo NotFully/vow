@@ -38,6 +38,8 @@ jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message
 
 [`vow_core.Journal`](../python/vow_core/journal.py) выполняет правила с 1 по 3 на SQLite и помогает с 4 и 5: `redo` говорит, можно ли повторить действие, `overtakes` называет ответ, который означает согласие на остановку, `performs` перечисляет действия, которые выполняет хост, чтобы `undone` показывал их, даже если падение случилось до `begin`, а `begin` отвечает, выполнять ли действие сейчас. Что должен посмотреть человек, перечисляют `undone`, `overtaken` и `declined`.
 
+Ставится он через `pip install vow-core`, а для Postgres — `pip install "vow-core[postgres]"`.
+
 ```python
 from vow_core import Core, Journal
 

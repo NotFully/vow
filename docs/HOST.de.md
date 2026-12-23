@@ -38,6 +38,8 @@ Behandle Arbeit nie wie einen kurzen Aufruf. Ein Auftrag, der seinen Worker umbr
 
 [`vow_core.Journal`](../python/vow_core/journal.py) hält die Regeln 1 bis 3 mit SQLite ein und hilft bei 4 und 5: `redo` sagt, ob eine Aktion wiederholt werden darf, `overtakes` nennt die Antwort, die Ja zu einem Stopp bedeutet, `performs` nennt die Aktionen, die dein Host ausführt, damit `undone` sie auch nach einem Absturz vor `begin` zeigt, und `begin` sagt, ob eine Aktion jetzt auszuführen ist. `undone`, `overtaken` und `declined` listen auf, was sich ein Mensch ansehen muss.
 
+Installiert wird es mit `pip install vow-core`, oder mit `pip install "vow-core[postgres]"` für das in Postgres.
+
 ```python
 from vow_core import Core, Journal
 

@@ -23,7 +23,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 import example_host  # noqa: E402
 from example_host import act, bill, cancel, catch_up, guarded, order, refund, revoke, settle, stop, work  # noqa: E402
-from vow_check import Broken, TooFewRuns, check_handler, check_job, check_limit, check_rule  # noqa: E402
+from vow_check import Broken, TooFewRuns, check_agent, check_handler, check_job, check_limit, check_rule, check_subscription  # noqa: E402
 from vow_core import Core, Journal, Unfinished, journal as sqlite_journal  # noqa: E402
 
 
@@ -903,6 +903,52 @@ def agent_killed(world):
     return [work, confirm, confirm, lambda message: stop(opened(), "A")], rule
 
 
+def subscription_judged(world):
+    opened = opener(world, "subscription", redo=True)
+
+    def due(period, charge):
+        def bank(name, effect, key):
+            charge(effect[1], key=key)
+            return True
+
+        bill(opened(), "S", period, bank)
+
+    def resume():
+        try:
+            opened().tell("S", "subscription", "resume")
+        except Unfinished:
+            pass  # there is a charge to finish first
+
+    return due, lambda: not cancel(opened(), "S"), resume
+
+
+def agent_judged(world, budget):
+    opened = opener(world, "agent", performs={"perform"})
+
+    def run(action, cost, do):
+        return guarded(opened(), "A", budget, action, cost, lambda number: do(f"call-{number}"))
+
+    def call(wanted, ask, do):
+        if wanted.dangerous:
+            answer = run(int(wanted.id.split("-")[1]), wanted.cost, do)
+            if answer[0] == "ask_person":
+                ask(answer[1:])
+            return
+        journal = opened()
+        if journal.tell("A", journal.start("A", f"agent {budget}"), f"spend {wanted.cost}").effect[0] == "allow":
+            do(wanted.id)
+
+    def approve(question, do):
+        number, action, cost = question
+        opened().tell("A", None, f"confirm {number}")
+        run(action, cost, do)
+
+    def stopped():
+        stop(opened(), "A")  # what had begun by then may still happen, and the checker knows that
+
+    return call, approve, stopped
+
+
 def stock_taken(world, limit):
     opened = opener(world, "stock")
     return lambda: opened().tell("S", f"stock {limit}", "take 1").effect[0] == "given"
@@ -927,6 +973,8 @@ def look_further(full):
         ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
         ("subscription host, by kill -9", lambda: check_rule(bills_killed, **killed)),
         ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
+        ("subscription host, by a proved core", lambda: check_subscription(subscription_judged, **options)),
+        ("agent host, by proved cores", lambda: check_agent(agent_judged, **options)),
         ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
     ]
     if POSTGRES:
