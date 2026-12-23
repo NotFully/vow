@@ -1,4 +1,4 @@
-"""Asks a proved core what to do. To keep the commands as well, see vow_journal.py in the repository."""
+"""Asks a proved core what to do. To keep the commands as well, see the package vow-core."""
 import pathlib
 import subprocess
 
