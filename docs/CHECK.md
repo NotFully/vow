@@ -309,7 +309,7 @@ def test_a_seat_has_one_owner():
 
 ## Approvals
 
-An agent wants to call a tool, or a service wants to pay out, and a person has to say yes first. One yes must do it once: not twice if the person clicks twice, not for another question, and not after it was called off.
+An agent wants to call a tool, or a service wants to pay out, and a person has to say yes first. One yes allows it once: not twice if the person clicks twice, not for another question, and not after it was called off.
 
 ```python
 from vow_check import check_approval
@@ -333,7 +333,7 @@ def test_nothing_is_paid_without_a_yes():
 - Call `act(question)` where you would do it, in `run` or in `approve`. It may raise `WorkFailed`: nothing was done, and the yes is still good. If it raises `TimeoutError`, it may have been done. If the other side takes an idempotency key, pass `key=...`, and it does nothing twice for the same key.
 - `revoke(question)` returns something true if it is off, and something false if it is too late. Use it for a "no" as well.
 
-The checker clicks twice, clicks late, clicks on old questions, and lets workers die between the yes and the action. An action that was approved and never done isn't reported. If a question is asked again after it was used or called off, it needs a new yes. The checker counts a click on the old one as no yes, but your code gets only the id, so it can't tell the two apart: give each new question an id of its own.
+The checker clicks twice, clicks late, clicks on old questions, and lets workers die between the yes and the action. An action that was approved and never done isn't reported. If a question is asked again after it was used or called off, it needs a new yes. A click on the old question doesn't count as a yes to the new one, but your code gets only the id and can't tell the two apart. So give each new question an id of its own.
 
 ## A rule of your own
 
