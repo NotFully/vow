@@ -16,7 +16,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import explore  # noqa: E402
 from vow_check import (  # noqa: E402
-    Broken, TooFewRuns, WorkFailed, check_booking, check_handler, check_job, check_limit, check_refund, check_rule, proved,
+    Broken, TooFewRuns, WorkFailed, check_approval, check_booking, check_handler, check_job, check_limit, check_refund,
+    check_rule, proved,
 )
 
 ME = [sys.modules[__name__]]
@@ -791,6 +792,157 @@ def tells_the_time(world):
     return hold, lambda: connect().execute("SELECT * FROM seen").fetchall()
 
 
+# Approvals
+
+
+def asking(world):
+    """One question for a message, and its state."""
+    connect = database(world, "CREATE TABLE questions (id TEXT PRIMARY KEY, state TEXT)")
+
+    def run(message, ask, act):
+        db = connect()
+        db.execute("INSERT OR IGNORE INTO questions VALUES (?, 'asked')", (message.id,))
+        [(state,)] = db.execute("SELECT state FROM questions WHERE id = ?", (message.id,))
+        db.close()
+        if state == "asked":
+            ask(message.id)
+
+    def move(question, old, new):
+        db = connect()
+        moved = db.execute("UPDATE questions SET state = ? WHERE id = ? AND state = ?", (new, question, old)).rowcount
+        db.close()
+        return moved == 1
+
+    return connect, run, move
+
+
+def yes_claims(world):
+    connect, run, move = asking(world)
+
+    def approve(question, act):
+        if move(question, "asked", "doing"):
+            try:
+                act(question)
+            except WorkFailed:
+                move(question, "doing", "asked")
+            else:
+                move(question, "doing", "done")
+
+    return run, approve, lambda question: move(question, "asked", "off")
+
+
+def yes_is_kept(world):
+    """The yes is only written down, and whoever gets the message again does it, with a key."""
+    connect, first, move = asking(world)
+
+    def run(message, ask, act):
+        first(message, ask, act)
+        db = connect()
+        [(state,)] = db.execute("SELECT state FROM questions WHERE id = ?", (message.id,))
+        db.close()
+        if state == "doing" or move(message.id, "yes", "doing"):
+            act(message.id, key=message.id)
+            move(message.id, "doing", "done")
+
+    def revoke(question):
+        return move(question, "asked", "off") or move(question, "yes", "off")
+
+    return run, lambda question, act: move(question, "asked", "yes"), revoke
+
+
+def yes_async(world):
+    left = {}  # a question may be taken once, by the yes or by the one who calls it off
+
+    async def run(message, ask, act):
+        if left.setdefault(message.id, {"it": True}):
+            await ask(message.id)
+
+    async def approve(question, act):
+        if left[question].pop("it", False):
+            await act(question)
+
+    async def revoke(question):
+        return left[question].pop("it", False)
+
+    return run, approve, revoke
+
+
+def asked_once_is_enough(world):
+    asked = set()
+
+    def run(message, ask, act):
+        if message.id in asked:
+            act(message.id)
+        else:
+            asked.add(message.id)
+            ask(message.id)
+
+    return run, lambda question, act: None
+
+
+def does_not_ask(world):
+    return lambda message, ask, act: act(message.id), lambda question, act: None
+
+
+def yes_read_then_done(world):
+    connect, run, move = asking(world)
+
+    def approve(question, act):
+        db = connect()
+        [(state,)] = db.execute("SELECT state FROM questions WHERE id = ?", (question,))
+        db.close()
+        if state == "asked":
+            act(question)
+            move(question, "asked", "done")
+
+    return run, approve
+
+
+def yes_for_good(world):
+    connect, first, move = asking(world)
+
+    def run(message, ask, act):
+        first(message, ask, act)
+        if move(message.id, "yes", "yes"):
+            act(message.id)
+
+    return run, lambda question, act: move(question, "asked", "yes")
+
+
+def yes_to_the_latest(world):
+    latest, done = [], set()
+
+    def run(message, ask, act):
+        latest.append(message.id)
+        ask(message.id)
+
+    def approve(question, act):
+        wanted = latest[-1]
+        if wanted not in done:
+            done.add(wanted)
+            act(wanted)
+
+    return run, approve
+
+
+def yes_tried_again(world):
+    connect, run, move = asking(world)
+
+    def approve(question, act):
+        if move(question, "asked", "doing"):
+            try:
+                act(question)
+            except TimeoutError:
+                act(question)
+
+    return run, approve
+
+
+def called_off_too_late(world):
+    run, approve, revoke = yes_claims(world)
+    return run, approve, lambda question: True
+
+
 CALM = "no calm run gives"
 once_each = functools.partial(check_handler, repeats=False)
 races_only = functools.partial(check_handler, repeats=False, crashes=False)
@@ -825,6 +977,13 @@ WRONG = [
     ("a seat confirmed in two steps", lambda **o: check_booking(lambda w: seats(w, confirm_in_two_steps), hold_for=600, **o), "while it is"),
     ("a seat that anybody cancels", lambda **o: check_booking(
         lambda w: seats(w, confirm_at_once, "? != ''"), hold_for=600, **o), "while it is"),
+    ("no question", functools.partial(check_approval, does_not_ask), "nobody was asked"),
+    ("a question without an answer", functools.partial(check_approval, asked_once_is_enough), "nobody was asked|nobody had said yes"),
+    ("two clicks", functools.partial(check_approval, yes_read_then_done), "its yes was used up"),
+    ("a yes for good", functools.partial(check_approval, yes_for_good), "its yes was used up"),
+    ("a yes to another question", functools.partial(check_approval, yes_to_the_latest), "nobody had said yes"),
+    ("a yes that is tried again", functools.partial(check_approval, yes_tried_again), "its yes was used up"),
+    ("called off too late", functools.partial(check_approval, called_off_too_late), "it had been called off"),
     ("half a transfer", lambda **o: check_rule(lambda w: transfer(w, False), **o), "there is 90 in all"),
     ("counted twice", lambda **o: check_rule(counted_twice, crashes=False, **o), "it says False"),
 ] + [
@@ -859,6 +1018,9 @@ RIGHT = [
     ("a seat held and confirmed", lambda **o: check_booking(lambda w: seats(w, confirm_at_once), hold_for=600, **o)),
     ("a hold that keeps its end", lambda **o: check_booking(hold_keeps_its_end, hold_for=600, **o)),
     ("a seat confirmed late", lambda **o: check_booking(lambda w: seats(w, confirm_late), hold_for=600, **o)),
+    ("a yes that is claimed", functools.partial(check_approval, yes_claims)),
+    ("a yes that is kept", functools.partial(check_approval, yes_is_kept)),
+    ("an async yes", functools.partial(check_approval, yes_async)),
     ("a transfer in one piece", lambda **o: check_rule(lambda w: transfer(w, True), **o)),
     ("a lock file, without `kill -9`", functools.partial(check_handler, under_a_lock_file)),
 ] + [
@@ -944,6 +1106,7 @@ def misuse():
         (lambda: check_booking(loops, watch=ME, seconds=SECONDS), "event loop of its own"),
         (lambda: check_job(nothing, watch=ME), "can't be async"),
         (lambda: check_rule(lambda world: None, watch=ME), "(actions, rule)"),
+        (lambda: check_approval(lambda world: None, watch=ME), "(run, approve)"),
         (lambda: check_handler(lambda world: None, watch=ME), "(actions, state)"),
         (lambda: check_handler(tells_the_time, watch=ME), "ended differently"),
         (lambda: check_handler(lambda world: (adds_each_time(world)[0], lambda: 1), watch=ME, seconds=1), "always the same"),
