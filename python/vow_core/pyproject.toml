@@ -1,0 +1,35 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vow-core"
+version = "0.1.0"
+description = "Formally proved cores for refunds, orders, jobs, approvals and more, and a journal in SQLite or Postgres that keeps their decisions through crashes"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [{ name = "NotFully" }]
+keywords = ["idempotency", "payments", "jobs", "agents", "crash-safety", "formal-verification", "rattle", "sqlite", "postgres"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+]
+
+[project.optional-dependencies]
+postgres = ["psycopg>=3.1"]
+
+[project.urls]
+Homepage = "https://github.com/NotFully/vow"
+Documentation = "https://github.com/NotFully/vow/blob/main/docs/HOST.md"
+Issues = "https://github.com/NotFully/vow/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["vow_core"]
+artifacts = ["vow_core/bin/*"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
+path = "hatch_build.py"

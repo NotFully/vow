@@ -309,10 +309,10 @@ Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` un
 
 ## Aus deinem Dienst nutzen
 
-Jeder Prozess ist auch ein Programm, das Befehle als Text liest und Aktionen ausgibt. Du kannst ihn also aus jeder Sprache aufrufen. Es gibt einen kleinen [Python-Client](../python/vow_client.py):
+Jeder Prozess ist auch ein Programm, das Befehle als Text liest und Aktionen ausgibt. Du kannst ihn also aus jeder Sprache aufrufen. Es gibt einen kleinen [Python-Client](../python/vow_core):
 
 ```python
-from vow_client import Core
+from vow_core import Core
 
 refund = Core("refund")
 refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
@@ -323,7 +323,7 @@ Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt
 
 Dein eigener Prozess funktioniert genauso: Bau ihn und schreib `Core("promo").decide("coupon 2", ["use"])`. Die Wörter sind die aus seinem `src/host.rt`.
 
-**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_journal.py`](../python/vow_journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung, ein Abonnement, einen Auftrag, eine Freigabe und einen Agenten.
+**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_core.Journal`](../python/vow_core/journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung, ein Abonnement, einen Auftrag, eine Freigabe und einen Agenten.
 
 ## Mit Bazel bauen
 

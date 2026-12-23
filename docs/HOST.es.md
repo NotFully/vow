@@ -36,22 +36,21 @@ No trates nunca un trabajo como una llamada corta. Una tarea que mata a su worke
 
 ## El diario
 
-[`vow_journal.py`](../python/vow_journal.py) cumple las reglas 1 a 3 con SQLite y ayuda con la 4 y la 5: `redo` dice si un efecto se puede repetir, `overtakes` nombra la respuesta que significa sí a una parada, `performs` nombra los efectos que ejecuta tu host, para que `undone` los muestre aunque el fallo ocurra antes de `begin`, y `begin` dice si hay que ejecutar un efecto ahora. `undone`, `overtaken` y `declined` enumeran lo que debe revisar una persona.
+[`vow_core.Journal`](../python/vow_core/journal.py) cumple las reglas 1 a 3 con SQLite y ayuda con la 4 y la 5: `redo` dice si un efecto se puede repetir, `overtakes` nombra la respuesta que significa sí a una parada, `performs` nombra los efectos que ejecuta tu host, para que `undone` los muestre aunque el fallo ocurra antes de `begin`, y `begin` dice si hay que ejecutar un efecto ahora. `undone`, `overtaken` y `declined` enumeran lo que debe revisar una persona.
 
 ```python
-from vow_client import Core
-from vow_journal import Journal
+from vow_core import Core, Journal
 
 jobs = Journal("jobs.db", Core("job"), redo=False)  # each thread or program opens its own
 jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite guarda el diario en una sola máquina y bloquea el archivo entero. Si los workers están en varias máquinas, [`vow_postgres.py`](../python/vow_postgres.py) guarda el mismo diario en Postgres, con psycopg 3, y bloquea solo la tarea o el pedido en curso, mientras los demás siguen:
+SQLite guarda el diario en una sola máquina y bloquea el archivo entero. Si los workers están en varias máquinas, [`vow_core.postgres`](../python/vow_core/postgres.py) guarda el mismo diario en Postgres, con psycopg 3, y bloquea solo la tarea o el pedido en curso, mientras los demás siguen:
 
 ```python
 import psycopg
-from vow_postgres import PostgresJournal
+from vow_core.postgres import PostgresJournal
 
 db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
 jobs = PostgresJournal(db, Core("job"), redo=False)

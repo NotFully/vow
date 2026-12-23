@@ -36,22 +36,21 @@ Never treat work like a short call. A job that kills its worker would start agai
 
 ## The journal
 
-[`vow_journal.py`](../python/vow_journal.py) keeps rules 1 to 3 with SQLite, and helps with 4 and 5: `redo` says whether an effect may be repeated, `overtakes` names the answer that means yes to a stop, `performs` names the effects that your host performs, so that `undone` shows them even if a crash came before `begin`, and `begin` says whether to perform an effect now. `undone`, `overtaken` and `declined` list what a person has to look at.
+[`vow_core.Journal`](../python/vow_core/journal.py) keeps rules 1 to 3 with SQLite, and helps with 4 and 5: `redo` says whether an effect may be repeated, `overtakes` names the answer that means yes to a stop, `performs` names the effects that your host performs, so that `undone` shows them even if a crash came before `begin`, and `begin` says whether to perform an effect now. `undone`, `overtaken` and `declined` list what a person has to look at.
 
 ```python
-from vow_client import Core
-from vow_journal import Journal
+from vow_core import Core, Journal
 
 jobs = Journal("jobs.db", Core("job"), redo=False)  # each thread or program opens its own
 jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite keeps the journal on one machine, and locks the whole file. For workers on many machines, [`vow_postgres.py`](../python/vow_postgres.py) keeps the same journal in Postgres, with psycopg 3, and locks only the job or order at hand, so the others go on:
+SQLite keeps the journal on one machine, and locks the whole file. For workers on many machines, [`vow_core.postgres`](../python/vow_core/postgres.py) keeps the same journal in Postgres, with psycopg 3, and locks only the job or order at hand, so the others go on:
 
 ```python
 import psycopg
-from vow_postgres import PostgresJournal
+from vow_core.postgres import PostgresJournal
 
 db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
 jobs = PostgresJournal(db, Core("job"), redo=False)

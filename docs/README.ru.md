@@ -309,10 +309,10 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 ## Как вызвать из своего сервиса
 
-Каждый процесс — ещё и программа: она читает команды текстом и печатает действия, так что вызвать её можно из любого языка. Для Python есть небольшой [клиент](../python/vow_client.py):
+Каждый процесс — ещё и программа: она читает команды текстом и печатает действия, так что вызвать её можно из любого языка. Для Python есть небольшой [клиент](../python/vow_core):
 
 ```python
-from vow_client import Core
+from vow_core import Core
 
 refund = Core("refund")
 refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
@@ -323,7 +323,7 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 Свой процесс вызывается так же: собери его и напиши `Core("promo").decide("coupon 2", ["use"])`. Слова берутся из его `src/host.rt`.
 
-**Ядро не лучше хоста вокруг него**, и ошибки обычно прячутся именно там. Прежде чем писать хост, прочитай [правила для хостов](HOST.ru.md). Большую часть за тебя выполняет [`vow_journal.py`](../python/vow_journal.py), а в [`example_host.py`](../python/example_host.py) есть готовые хосты для возврата, заказа, подписки, задачи, согласования и агента.
+**Ядро не лучше хоста вокруг него**, и ошибки обычно прячутся именно там. Прежде чем писать хост, прочитай [правила для хостов](HOST.ru.md). Большую часть за тебя выполняет [`vow_core.Journal`](../python/vow_core/journal.py), а в [`example_host.py`](../python/example_host.py) есть готовые хосты для возврата, заказа, подписки, задачи, согласования и агента.
 
 ## Сборка через Bazel
 
