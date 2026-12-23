@@ -311,6 +311,8 @@ Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` un
 
 Jeder Prozess ist auch ein Programm, das Befehle als Text liest und Aktionen ausgibt. Du kannst ihn also aus jeder Sprache aufrufen. Es gibt einen kleinen [Python-Client](../python/vow_core):
 
+Die bewiesenen Programme und ein Journal für Python, auf Linux mit x86-64: `pip install vow-core`.
+
 ```python
 from vow_core import Core
 
