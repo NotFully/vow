@@ -2,7 +2,7 @@
 
 module(
     name = "vow",
-    version = "0.1.1",
+    version = "0.2.0",
 )
 
 # Rattle isn't in any registry, so this names no version, and the root module, which is yours, says where it is.
