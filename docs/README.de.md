@@ -325,7 +325,7 @@ Beim zweiten Aufruf ist der Host, also dein Dienst, nach `send_back` abgestürzt
 
 Dein eigener Prozess funktioniert genauso: Bau ihn und schreib `Core("promo").decide("coupon 2", ["use"])`. Die Wörter sind die aus seinem `src/host.rt`.
 
-**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_core.Journal`](../python/vow_core/journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung, ein Abonnement, einen Auftrag, eine Freigabe und einen Agenten.
+**Der Kern ist nur so gut wie der Host um ihn herum**, und dort geht meist etwas schief. Lies [die Regeln für Hosts](HOST.de.md), bevor du einen schreibst. [`vow_core.Journal`](../python/vow_core/journal.py) hält die meisten davon für dich ein, und in [`example_host.py`](../python/example_host.py) stehen vollständige Hosts für eine Erstattung, eine Bestellung, ein Abonnement, einen Auftrag, eine Freigabe, einen Agenten, eine Buchung und einen Lagerbestand.
 
 ## Mit Bazel bauen
 

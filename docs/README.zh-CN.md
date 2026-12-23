@@ -325,7 +325,7 @@ refund.decide("external 5000", ["next", "provider_accepted", "next", "next"])  #
 
 调用你自己的流程也一样：构建它，然后写 `Core("promo").decide("coupon 2", ["use"])`。所用的词就是它的 `src/host.rt` 中定义的词。
 
-**核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_core.Journal`](../python/vow_core/journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单、订阅、任务、审批和智能体的完整宿主。
+**核心再好，也取决于它外面的宿主**，而问题往往就出在那里。编写宿主之前，请先阅读[宿主规则](HOST.zh-CN.md)。[`vow_core.Journal`](../python/vow_core/journal.py) 会替你遵守其中的大部分，[`example_host.py`](../python/example_host.py) 则包含退款、订单、订阅、任务、审批、智能体、预订和库存的完整宿主。
 
 ## 使用 Bazel 构建
 

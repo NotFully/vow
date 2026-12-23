@@ -60,7 +60,7 @@ jobs = PostgresJournal(db, Core("job"), redo=False)
 
 如果连接断开，没有人知道最后一次调用是否已经保存。所以请捕获这个错误，打开一个新的日志，并让宿主从头开始，就像崩溃之后一样。日志会拒绝设置了 `synchronous_commit = off` 的 Postgres，因为它可能在钱已经转出之后忘记决定。异步副本接管时也可能发生同样的事。
 
-下面是任务的完整宿主，取自 [`example_host.py`](../python/example_host.py)。退款、订单、订阅、审批和智能体的宿主也在其中。
+下面是任务的完整宿主，取自 [`example_host.py`](../python/example_host.py)。退款、订单、订阅、审批、智能体、预订和库存的宿主也在其中。预订的宿主会同时保留多个座位，或者一个也不保留。
 
 ```python
 def work(journal, name, limit, do, lease):
