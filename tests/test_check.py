@@ -1439,7 +1439,7 @@ def tells_what_it_missed():
                 assert "3 runs" in str(told[0].message) and told[0].filename == __file__, told[0]
             else:
                 assert report.missed == [unseen], report.missed
-        seed = check_handler(with_a_branch_nobody_takes, watch=ME, seed=1, **options)  # one run, as asked
+        seed = check_handler(with_a_branch_nobody_takes, watch=ME, seed=1, **options)  # only that one, as asked
         assert seed.complete, seed
     print("[ok] says where nobody was stopped, and when the runs were too few", flush=True)
 

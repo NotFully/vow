@@ -455,7 +455,7 @@ In Python, `check_log(events, limit=3)` takes dicts and returns a report with `f
 
 ## Reading the story
 
-The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. In `'3-unanswered-2'` its 2nd request through a [proxy](#cut-connections) is carried out, and the answer is lost. Threads and databases have a will of their own, so it may take a second try. If it was a matter of milliseconds, the story says so.
+The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. In `'3-unanswered-2'` its 2nd request through a [proxy](#cut-connections) is carried out, and the answer is lost. Threads and databases have a will of their own, so the seed is tried up to five times. If it was a matter of milliseconds, the story says so.
 
 | It says | It means |
 |---|---|
@@ -527,7 +527,7 @@ def test_only_one_gets_past_the_lock(monkeypatch):
 | `repeats` | `True` | Whether messages come again (`check_handler`) |
 | `processes` | `False` | Whether workers are [real processes](#real-processes) (`check_handler`, `check_rule`) |
 | `seconds`, `runs` | `10`, `2000` | It stops at whichever comes first |
-| `seed` | none | Only this run |
+| `seed` | none | Only this run, up to five times |
 | `watch` | your files | The modules where workers may be stopped. By default it is every file under the current folder that isn't an installed package |
 | `workers` | `3` | How many at once |
 

@@ -31,6 +31,7 @@ from .wire import Cutter, proxy
 PATIENCE = 0.01  # seconds until a worker that says nothing counts as waiting for another one
 SLOWER = 0.03  # the same for a process, which takes longer to answer
 REMOTE = 0.1  # the same if there is a proxy: logging in to Postgres alone can take 20 milliseconds
+DISK = 0.05  # the same if the folder of the run is on a disk, which may take tens of milliseconds to write
 HUNG = 30  # seconds until it counts as hung, when nobody else is left to wait for
 ROOM = 512 * 1024 * 1024  # bytes that have to be free in memory for the folders of the runs
 POLLS = 300  # stops of the code under test while everybody ends, after which time passes
@@ -157,6 +158,10 @@ class World:
         if self._folder is None:
             self._folder = pathlib.Path(tempfile.mkdtemp(prefix="vow-check-", dir=in_memory()))
         return self._folder
+
+    @property
+    def _on_disk(self):
+        return self._folder is not None and not str(self._folder).startswith("/dev/shm")
 
     def _close(self):
         self._cutter.close()
@@ -483,7 +488,8 @@ class Explorer:
         if order != "stop":
             self._switch(worker)
         worker.tell(order)
-        self._listen(worker, REMOTE if self.world._cutter.proxies else SLOWER if self.processes else PATIENCE)
+        patience = REMOTE if self.world._cutter.proxies else SLOWER if self.processes else PATIENCE
+        self._listen(worker, max(patience, DISK) if self.world._on_disk else patience)
 
     def _listen(self, worker, patience):
         end = time.monotonic() + patience

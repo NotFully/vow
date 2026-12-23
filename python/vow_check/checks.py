@@ -69,6 +69,7 @@ class Plan(collections.namedtuple("Plan", "story what stop then", defaults=[0]))
 
 
 WAYS = ("waits", "dies", "passes")
+TRIES = 5  # of a given seed, since a matter of milliseconds may not show the first time
 STOPS = 199  # of one worker, that are tried one after the other
 
 
@@ -163,7 +164,7 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
         seed = Plan.read(seed)
     # Half of the runs go through the places one after the other, and half are up to chance.
     each = itertools.chain.from_iterable(zip(itertools.count(), plans(tried, complete)))
-    for number in [seed] if seed is not None else itertools.islice(each, runs):
+    for number in [seed] * TRIES if seed is not None else itertools.islice(each, runs):
         now = time.monotonic()
         if (done or stuck) and (now - began > seconds or until and now > until):
             break
@@ -187,6 +188,8 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
             run.steady = seed is not None or hung or same_again(number)
             if worst is None or (not run.steady, len(run.explorer.events)) < (not worst.steady, len(worst.explorer.events)):
                 worst = run
+            if seed is not None:
+                break
             first = first or now
             until = first + (3 if worst.steady else 10)
     # The plain model decided during the runs, to stop them in time. Now the proved core has the last word on each.
@@ -199,8 +202,8 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
         raise RuntimeError(f"what gives back never came to a normal end, so nothing came back. It said: {_last_error(done)!r}")
     if done and not any(run.acts for run in done):
         raise RuntimeError(f"your code never {act}, so nothing was checked. It said: {_last_error(done)!r}")
-    if done and not any(run.completed for run in done):
-        error = _last_error(done)
+    error = _last_error(done)
+    if done and not any(run.completed for run in done) and (seed is None or error):  # one run alone may have no such end
         raise RuntimeError(f"your code never came to a normal end after the work, so nothing was checked. It said: {error!r}")
     if done and any(run.cutter.proxies for run in done) and not any(run.cutter.requests for run in done):
         raise RuntimeError("nothing went through the proxy, so no connection was cut. Your code has to connect to the"
