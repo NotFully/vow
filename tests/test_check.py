@@ -16,8 +16,8 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import explore  # noqa: E402
 from vow_check import (  # noqa: E402
-    Broken, TooFewRuns, WorkFailed, check_approval, check_booking, check_handler, check_job, check_limit, check_refund,
-    check_rule, proved,
+    Broken, TooFewRuns, WorkFailed, check_agent, check_approval, check_booking, check_handler, check_job, check_limit,
+    check_refund, check_rule, check_subscription, proved,
 )
 
 ME = [sys.modules[__name__]]
@@ -943,6 +943,257 @@ def called_off_too_late(world):
     return run, approve, lambda question: True
 
 
+# Subscriptions
+
+
+def subscribed(world, claim="INSERT OR IGNORE INTO charged SELECT ?, 'doing' WHERE (SELECT active FROM sub)"):
+    """Whoever writes the period down first may charge for it."""
+    connect = database(
+        world, "CREATE TABLE sub (active INTEGER)", "INSERT INTO sub VALUES (1)",
+        "CREATE TABLE charged (period INTEGER PRIMARY KEY, state TEXT)")
+
+    def run(statement, *values):
+        db = connect()
+        cursor = db.execute(statement, values)
+        rows, changed = cursor.fetchall(), cursor.rowcount
+        db.close()
+        return rows if cursor.description else changed == 1
+
+    def due(period, charge):
+        if run(claim, period):
+            try:
+                charge(period)
+            except WorkFailed:
+                run("DELETE FROM charged WHERE period = ?", period)
+
+    return run, due, lambda: run("UPDATE sub SET active = 0"), lambda: run("UPDATE sub SET active = 1")
+
+
+def period_claims(world):
+    return subscribed(world)[1:]
+
+
+def period_is_the_key(world):
+    run, _, cancel, resume = subscribed(world)
+
+    def due(period, charge):
+        [(active, done)] = run("SELECT active, (SELECT count(*) FROM charged WHERE period = ?) FROM sub", period)
+        if active and not done:
+            charge(period, key=f"period-{period}")
+            run("INSERT OR IGNORE INTO charged VALUES (?, 'done')", period)
+
+    return due, cancel, resume
+
+
+def period_async(world):
+    left, active = {}, [True]
+
+    async def due(period, charge):
+        if active[0] and left.setdefault(period, {"it": True}).pop("it", False):
+            await charge(period)
+
+    async def cancel():
+        active[0] = False
+
+    async def resume():
+        active[0] = True
+
+    return due, cancel, resume
+
+
+def never_cancelled(world):
+    return subscribed(world, "INSERT OR IGNORE INTO charged VALUES (?, 'doing')")[1:]
+
+
+def period_marked_after(world):
+    run, _, cancel, _ = subscribed(world)
+
+    def due(period, charge):
+        if not run("SELECT 1 FROM charged WHERE period = ?", period):
+            charge(period)
+            run("INSERT INTO charged VALUES (?, 'done')", period)
+
+    return due
+
+
+def only_the_last_period(world):
+    """Knows only the period that it charged last, so one that comes late makes it forget."""
+    last, lock = [None], threading.Lock()
+
+    def due(period, charge):
+        with lock:
+            new, last[0] = last[0] != period, period
+        if new:
+            charge(period)
+
+    return due
+
+
+def resumed_from_scratch(world):
+    run, due, cancel, _ = subscribed(world)
+
+    def resume():
+        run("DELETE FROM charged")
+        run("UPDATE sub SET active = 1")
+
+    return due, cancel, resume
+
+
+def taken_up_after_the_end(world):
+    """Finishes what a dead worker began, and doesn't look whether it was cancelled since."""
+    run, _, cancel, resume = subscribed(world)
+
+    def due(period, charge):
+        run("INSERT OR IGNORE INTO charged SELECT ?, 'doing' WHERE (SELECT active FROM sub)", period)
+        if run("SELECT 1 FROM charged WHERE period = ? AND state = 'doing'", period):
+            charge(period, key=period)
+            run("UPDATE charged SET state = 'done' WHERE period = ?", period)
+
+    return due, cancel, resume
+
+
+# Agents
+
+
+def guarded(world, budget, reserve="UPDATE guard SET left = left - :cost WHERE NOT stopped AND left >= :cost", once=True):
+    """Takes the cost from the budget first, and gives it back if nothing was done."""
+    connect = database(
+        world, "CREATE TABLE guard (left INTEGER, stopped INTEGER)", f"INSERT INTO guard VALUES ({budget}, 0)",
+        "CREATE TABLE questions (id TEXT PRIMARY KEY, cost INTEGER, state TEXT)")
+
+    def run(statement, **values):
+        db = connect()
+        cursor = db.execute(statement, values)
+        rows, changed = cursor.fetchall(), cursor.rowcount
+        db.close()
+        return rows if cursor.description else changed == 1
+
+    def pays(name, cost, do):
+        """Whether it was done, or may have been."""
+        if not run(reserve, cost=cost):
+            return False
+        try:
+            do(name)
+        except WorkFailed:
+            run("UPDATE guard SET left = left + :cost", cost=cost)
+            return False
+        except TimeoutError:
+            pass
+        return True
+
+    def call(wanted, ask, do):
+        if not wanted.dangerous:
+            return pays(wanted.id, wanted.cost, do)
+        run("INSERT OR IGNORE INTO questions VALUES (:id, :cost, 'asked')", id=wanted.id, cost=wanted.cost)
+        if run("SELECT 1 FROM questions WHERE id = :id AND state = 'asked'", id=wanted.id):
+            ask(wanted.id)
+
+    def approve(question, do):
+        if run("UPDATE questions SET state = 'doing' WHERE id = :id AND state = 'asked'", id=question) or not once:
+            [(cost,)] = run("SELECT cost FROM questions WHERE id = :id", id=question)
+            if not pays(question, cost, do):
+                run("UPDATE questions SET state = 'asked' WHERE id = :id", id=question)
+
+    return run, call, approve, lambda: run("UPDATE guard SET stopped = 1")
+
+
+def agent_reserves(world, budget):
+    return guarded(world, budget)[1:]
+
+
+def agent_with_keys(world, budget):
+    """Takes the cost once for each call, and names the call to the tool, which then does it once."""
+    run, _, _, stop = guarded(world, budget)
+
+    def call(wanted, ask, do):
+        run("INSERT OR IGNORE INTO questions SELECT :id, :cost, 'paid' FROM guard"
+            " WHERE left >= :cost + (SELECT coalesce(sum(cost), 0) FROM questions)", id=wanted.id, cost=wanted.cost)
+        if run("SELECT 1 FROM questions, guard WHERE id = :id AND NOT stopped", id=wanted.id):
+            do(wanted.id, key=wanted.id)
+
+    return call, None, stop
+
+
+def agent_async(world, budget):
+    left, open_questions, lock = [budget], {}, threading.Lock()
+
+    async def pays(name, cost, do):
+        with lock:
+            enough = left[0] >= cost
+            left[0] -= cost * enough
+        if enough:
+            await do(name)
+
+    async def call(wanted, ask, do):
+        if not wanted.dangerous:
+            await pays(wanted.id, wanted.cost, do)
+        elif open_questions.setdefault(wanted.id, {"cost": wanted.cost}):
+            await ask(wanted.id)
+
+    async def approve(question, do):
+        cost = open_questions[question].pop("cost", None)
+        if cost:
+            await pays(question, cost, do)
+
+    async def stop():
+        with lock:
+            left[0] = 0
+
+    return call, approve, stop
+
+
+def agent_checks_then_pays(world, budget):
+    run, _, _, _ = guarded(world, budget)
+
+    def call(wanted, ask, do):
+        [(left,)] = run("SELECT left FROM guard")
+        if left >= wanted.cost:
+            do(wanted.id)
+            run("UPDATE guard SET left = left - :cost", cost=wanted.cost)
+
+    return call
+
+
+def agent_pays_once(world, budget):
+    """Takes the cost once for each call, and does it once more when the call comes again."""
+    paid, lock = {}, threading.Lock()
+
+    def call(wanted, ask, do):
+        with lock:
+            if sum(paid.values()) + wanted.cost <= budget:
+                paid[wanted.id] = wanted.cost
+        if wanted.id in paid:
+            do(wanted.id)
+
+    return call
+
+
+def agent_cant_be_stopped(world, budget):
+    return guarded(world, budget, "UPDATE guard SET left = left - :cost WHERE left >= :cost")[1:]
+
+
+def agent_is_trusted(world, budget):
+    run, call, approve, stop = guarded(world, budget)
+    return lambda wanted, ask, do: call(wanted._replace(dangerous=False), ask, do), approve, stop
+
+
+def agent_clicked_twice(world, budget):
+    return guarded(world, budget, once=False)[1:]
+
+
+def agent_asks_for_the_session(world, budget):
+    """Asks each time whether the agent may go on, and the yes counts for what it wants by then."""
+    run, first, approve, stop = guarded(world, budget)
+    latest = [None]
+
+    def call(wanted, ask, do):
+        if wanted.dangerous:
+            latest[0] = wanted.id
+        first(wanted, lambda question: ask("may it go on?"), do)
+
+    return call, lambda question, do: approve(latest[0], do), stop
+
+
 CALM = "no calm run gives"
 once_each = functools.partial(check_handler, repeats=False)
 races_only = functools.partial(check_handler, repeats=False, crashes=False)
@@ -984,6 +1235,17 @@ WRONG = [
     ("a yes to another question", functools.partial(check_approval, yes_to_the_latest), "nobody had said yes"),
     ("a yes that is tried again", functools.partial(check_approval, yes_tried_again), "its yes was used up"),
     ("called off too late", functools.partial(check_approval, called_off_too_late), "it had been called off"),
+    ("a period marked after", functools.partial(check_subscription, period_marked_after), "was charged twice"),
+    ("only the last period", functools.partial(check_subscription, only_the_last_period), "was charged twice"),
+    ("resumed from scratch", functools.partial(check_subscription, resumed_from_scratch), "was charged twice"),
+    ("charged though cancelled", functools.partial(check_subscription, never_cancelled), "had been cancelled"),
+    ("taken up after the end", functools.partial(check_subscription, taken_up_after_the_end), "had been cancelled"),
+    ("a budget checked, then spent", functools.partial(check_agent, agent_checks_then_pays), "the budget is 100"),
+    ("a call paid once, done twice", functools.partial(check_agent, agent_pays_once), "the budget is 100"),
+    ("an agent that goes on", functools.partial(check_agent, agent_cant_be_stopped), "had been stopped"),
+    ("an agent that is trusted", functools.partial(check_agent, agent_is_trusted), "nobody was asked"),
+    ("an agent, and two clicks", functools.partial(check_agent, agent_clicked_twice), "its yes was used up"),
+    ("a yes for the session", functools.partial(check_agent, agent_asks_for_the_session), "nobody had said yes"),
     ("half a transfer", lambda **o: check_rule(lambda w: transfer(w, False), **o), "there is 90 in all"),
     ("counted twice", lambda **o: check_rule(counted_twice, crashes=False, **o), "it says False"),
 ] + [
@@ -1021,6 +1283,12 @@ RIGHT = [
     ("a yes that is claimed", functools.partial(check_approval, yes_claims)),
     ("a yes that is kept", functools.partial(check_approval, yes_is_kept)),
     ("an async yes", functools.partial(check_approval, yes_async)),
+    ("a period that is claimed", functools.partial(check_subscription, period_claims)),
+    ("a period as the key", functools.partial(check_subscription, period_is_the_key)),
+    ("an async subscription", functools.partial(check_subscription, period_async)),
+    ("an agent that reserves", functools.partial(check_agent, agent_reserves)),
+    ("an agent with keys", functools.partial(check_agent, agent_with_keys)),
+    ("an async agent", functools.partial(check_agent, agent_async)),
     ("a transfer in one piece", lambda **o: check_rule(lambda w: transfer(w, True), **o)),
     ("a lock file, without `kill -9`", functools.partial(check_handler, under_a_lock_file)),
 ] + [
@@ -1107,6 +1375,9 @@ def misuse():
         (lambda: check_job(nothing, watch=ME), "can't be async"),
         (lambda: check_rule(lambda world: None, watch=ME), "(actions, rule)"),
         (lambda: check_approval(lambda world: None, watch=ME), "(run, approve)"),
+        (lambda: check_subscription(lambda world: None, watch=ME), "(due, cancel)"),
+        (lambda: check_agent(lambda world, budget: None, watch=ME), "(call, approve)"),
+        (lambda: check_agent(agent_async, budget=0, watch=ME), "from 1"),
         (lambda: check_handler(lambda world: None, watch=ME), "(actions, state)"),
         (lambda: check_handler(tells_the_time, watch=ME), "ended differently"),
         (lambda: check_handler(lambda world: (adds_each_time(world)[0], lambda: 1), watch=ME, seconds=1), "always the same"),

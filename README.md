@@ -91,7 +91,7 @@ The end is one that no calm run gives.
   5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-`check_handler` compares your code with itself, so it doesn't see what is wrong even on a calm day. Where money and bookings are at stake, a **proved** core is the judge: `check_job` for what must not be done twice, such as an email or a call to a bank, `check_refund` for money that goes back, `check_booking` for what one customer at a time may have, `check_approval` for what a person has to say yes to first, and `check_limit` for what there is only so much of. `check_rule` takes a rule of your own. `vow-check log events.jsonl` looks for the same mistakes in a log of what has already happened, whatever language wrote it.
+`check_handler` compares your code with itself, so it doesn't see what is wrong even on a calm day. Where money and bookings are at stake, a **proved** core is the judge: `check_job` for what must not be done twice, such as an email or a call to a bank, `check_refund` for money that goes back, `check_booking` for what one customer at a time may have, `check_approval` for what a person has to say yes to first, `check_subscription` for what is charged each month, `check_agent` for the budget and the stop of an AI agent, and `check_limit` for what there is only so much of. `check_rule` takes a rule of your own. `vow-check log events.jsonl` looks for the same mistakes in a log of what has already happened, whatever language wrote it.
 
 Workers are threads by default. With `processes=True`, in `check_handler` and `check_rule`, they are [real processes](docs/CHECK.md#real-processes) that die by `kill -9`, which also finds a lock file that nobody removes and a `threading.Lock` that guards only one process.
 

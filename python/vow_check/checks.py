@@ -578,6 +578,28 @@ def begin(run, action, finished=None):
     return worker
 
 
+def happens(run, worker, keys, key, what, tries, effect):
+    """The world's side of what your code does out there, for `what`. It may fail, or it is done and nothing is heard.
+    `keys` are the idempotency keys that it knows, and `effect` is called with the lock if something really happens."""
+    explorer, luck = run.explorer, worker.random.random()
+    with explorer.lock:
+        if luck < 0.1 and (key is None or key not in keys):
+            explorer.note(worker, f"{tries}, and it fails")
+            raise WorkFailed("the checker let this fail, and nothing was done")
+        if key is not None and key in keys:
+            if keys[key] != what:
+                raise ValueError(f"the key {key!r} was used for {keys[key]}, and now for {what}")
+            explorer.note(worker, f"does it again with the key {key!r}, and nothing more happens")
+        else:
+            if key is not None:
+                keys[key] = what
+            run.acts += 1
+            effect()
+        if luck > 0.9:
+            explorer.note(worker, "hears nothing back")
+            raise Silence("no answer came in time")
+
+
 def span(seconds):
     for size, name in ((86400, "days"), (3600, "hours"), (60, "minutes")):
         if seconds >= size:

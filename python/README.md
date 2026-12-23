@@ -42,6 +42,8 @@ For money, bookings, approvals and jobs, a formally proved program is the judge:
 - `check_refund` is for money that goes back: never more than was paid, also if the bank says nothing.
 - `check_booking` is for what one customer at a time may have, with or without holds that end.
 - `check_approval` is for what needs a person's yes: a payout, a deployment, a tool that an agent calls.
+- `check_subscription` is for what is charged each month: no period twice, and nothing after it was cancelled.
+- `check_agent` is for the guard around an AI agent: its budget, a yes for what is dangerous, and a stop.
 - `check_rule` takes a rule of your own.
 - `vow-check log` finds double runs, overspent budgets and double bookings in a log or a CSV from your database.
 
