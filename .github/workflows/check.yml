@@ -73,3 +73,12 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/any" && "$RUNNER_TEMP/any/bin/pip" -q install dist/*-any.whl
           cd / && "$RUNNER_TEMP/linux/bin/vow-check" | tee "$RUNNER_TEMP/out" && grep -q "the proved core agrees" "$RUNNER_TEMP/out"
           "$RUNNER_TEMP/any/bin/vow-check" | tee "$RUNNER_TEMP/out" && grep -q "the plain model" "$RUNNER_TEMP/out"
+      - name: The cores and the journal install too, and run the example hosts without the repository
+        env:
+          VOW_POSTGRES: postgresql://postgres:secret@localhost:5432/postgres
+        run: |
+          tools/core_wheel.sh
+          python3 -m venv "$RUNNER_TEMP/core" && "$RUNNER_TEMP/core/bin/pip" -q install dist/core/*.whl "psycopg[binary]==3.3.10"
+          cp python/example_host.py tests/installed_core.py "$RUNNER_TEMP"
+          cd / && "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/example_host.py"
+          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py"

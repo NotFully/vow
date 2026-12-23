@@ -22,21 +22,19 @@ import warnings
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 import example_host  # noqa: E402
-import vow_journal  # noqa: E402
 from example_host import act, bill, cancel, catch_up, guarded, order, refund, revoke, settle, stop, work  # noqa: E402
 from vow_check import Broken, TooFewRuns, check_handler, check_job, check_limit, check_rule  # noqa: E402
-from vow_client import Core  # noqa: E402
-from vow_journal import Journal, Unfinished  # noqa: E402
+from vow_core import Core, Journal, Unfinished, journal as sqlite_journal  # noqa: E402
 
 
 SECONDS = 60  # with --full, for each check
 POSTGRES = os.environ.get("VOW_POSTGRES")
-JOURNALS = [vow_journal]
+JOURNALS = [sqlite_journal]
 if POSTGRES:
     import psycopg
-    import vow_postgres
+    from vow_core import postgres
 
-    JOURNALS.append(vow_postgres)
+    JOURNALS.append(postgres)
 
     def connect(schema="public", address=None):
         who, _, there = POSTGRES.rpartition("@")
@@ -51,7 +49,7 @@ if POSTGRES:
             for (name,) in db.execute("SELECT nspname FROM pg_namespace WHERE nspname LIKE 'vow\\_test\\_%'").fetchall():
                 db.execute(f"DROP SCHEMA {name} CASCADE")
 
-    class Journal(vow_postgres.PostgresJournal):  # noqa: F811
+    class Journal(postgres.PostgresJournal):  # noqa: F811
         """Takes a path, like the journal in SQLite, so that every test below can run on both."""
 
         def __init__(self, path, *words, address=None, **more):
@@ -670,12 +668,12 @@ def only_postgres(folder):
 
     raw = connect(schema_of(path))
     raw.execute("SET synchronous_commit = off")
-    refused(lambda: vow_postgres.PostgresJournal(raw, Core("job"), False))
+    refused(lambda: postgres.PostgresJournal(raw, Core("job"), False))
     raw.execute("SET synchronous_commit = on")
     raw.autocommit = False
-    refused(lambda: vow_postgres.PostgresJournal(raw, Core("job"), False))
+    refused(lambda: postgres.PostgresJournal(raw, Core("job"), False))
     raw.autocommit = True
-    mine = vow_postgres.PostgresJournal(raw, Core("job"), False)
+    mine = postgres.PostgresJournal(raw, Core("job"), False)
     raw.execute("BEGIN")
     refused(lambda: mine.tell("J", None, "next"))
     raw.execute("ROLLBACK")

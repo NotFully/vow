@@ -1,4 +1,4 @@
-"""Keeps the journal of vow_journal.py in Postgres, for workers on many machines. It needs psycopg 3.
+"""Keeps the journal of journal.py in Postgres, for workers on many machines. It needs psycopg 3.
 
 `tell` locks only the job or order at hand, so a slow core holds up nobody else.
 """
@@ -7,7 +7,7 @@ import time
 from psycopg.pq import TransactionStatus
 from psycopg.rows import tuple_row
 
-from vow_journal import Journal
+from .journal import Journal
 
 
 class PostgresJournal(Journal):

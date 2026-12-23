@@ -36,22 +36,21 @@ jobs.peek("message 42", "job 3", "next")         # ("busy", 1): the same message
 
 ## 日志
 
-[`vow_journal.py`](../python/vow_journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 指明哪个回答表示同意停止，`performs` 列出由宿主执行的动作，这样即使在 `begin` 之前崩溃，`undone` 也会显示它们，`begin` 则回答现在是否应执行动作。`undone`、`overtaken` 和 `declined` 列出需要人工核实的内容。
+[`vow_core.Journal`](../python/vow_core/journal.py) 用 SQLite 实现了规则 1 到 3，并为规则 4 和 5 提供帮助：`redo` 表示动作能否重复，`overtakes` 指明哪个回答表示同意停止，`performs` 列出由宿主执行的动作，这样即使在 `begin` 之前崩溃，`undone` 也会显示它们，`begin` 则回答现在是否应执行动作。`undone`、`overtaken` 和 `declined` 列出需要人工核实的内容。
 
 ```python
-from vow_client import Core
-from vow_journal import Journal
+from vow_core import Core, Journal
 
 jobs = Journal("jobs.db", Core("job"), redo=False)  # each thread or program opens its own
 jobs.tell("invoice 17", "job 3", "next").effect     # ("run", 1)
 jobs.tell("invoice 17", None, "done 1").effect      # ("finished",)
 ```
 
-SQLite 把日志放在一台机器上，并且会锁住整个文件。如果工作进程分布在多台机器上，[`vow_postgres.py`](../python/vow_postgres.py) 通过 psycopg 3 在 Postgres 中保存同样的日志，只锁住当前处理的那个任务或订单，其他的照常进行：
+SQLite 把日志放在一台机器上，并且会锁住整个文件。如果工作进程分布在多台机器上，[`vow_core.postgres`](../python/vow_core/postgres.py) 通过 psycopg 3 在 Postgres 中保存同样的日志，只锁住当前处理的那个任务或订单，其他的照常进行：
 
 ```python
 import psycopg
-from vow_postgres import PostgresJournal
+from vow_core.postgres import PostgresJournal
 
 db = psycopg.connect("postgresql://...", autocommit=True)  # each thread or program opens its own
 jobs = PostgresJournal(db, Core("job"), redo=False)

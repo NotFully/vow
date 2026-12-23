@@ -309,10 +309,10 @@ Para revisar um exemplo, leia primeiro as linhas `ensures` em `src/main.rt` e de
 
 ## Usando no seu serviço
 
-Cada processo também é um programa que lê comandos como texto e imprime efeitos, então qualquer linguagem pode chamá-lo. Há um pequeno [cliente em Python](../python/vow_client.py):
+Cada processo também é um programa que lê comandos como texto e imprime efeitos, então qualquer linguagem pode chamá-lo. Há um pequeno [cliente em Python](../python/vow_core):
 
 ```python
-from vow_client import Core
+from vow_core import Core
 
 refund = Core("refund")
 refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
@@ -323,7 +323,7 @@ Na segunda chamada, o host, que é o seu serviço, caiu depois de `send_back` e 
 
 O seu próprio processo funciona do mesmo jeito: compile-o e escreva `Core("promo").decide("coupon 2", ["use"])`. As palavras são as do seu `src/host.rt`.
 
-**O núcleo só é tão bom quanto o host ao redor dele**, e é ali que as coisas costumam dar errado. Leia [as regras para hosts](HOST.pt-BR.md) antes de escrever um. [`vow_journal.py`](../python/vow_journal.py) cumpre a maioria delas por você, e [`example_host.py`](../python/example_host.py) traz hosts completos para um reembolso, um pedido, uma assinatura, uma tarefa, uma aprovação e um agente.
+**O núcleo só é tão bom quanto o host ao redor dele**, e é ali que as coisas costumam dar errado. Leia [as regras para hosts](HOST.pt-BR.md) antes de escrever um. [`vow_core.Journal`](../python/vow_core/journal.py) cumpre a maioria delas por você, e [`example_host.py`](../python/example_host.py) traz hosts completos para um reembolso, um pedido, uma assinatura, uma tarefa, uma aprovação e um agente.
 
 ## Compilando com Bazel
 

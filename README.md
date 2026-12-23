@@ -309,10 +309,10 @@ To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.
 
 ## Using it from your service
 
-Each process is also a program that reads commands as text and prints effects, so any language can call it. There is a small [Python client](python/vow_client.py):
+Each process is also a program that reads commands as text and prints effects, so any language can call it. There is a small [Python client](python/vow_core):
 
 ```python
-from vow_client import Core
+from vow_core import Core
 
 refund = Core("refund")
 refund.decide("external 5000", ["next", "provider_accepted", "next"])          # ("send_back", 1, 5000)
@@ -323,7 +323,7 @@ In the second call the host, which is your service, died after `send_back` and d
 
 Your own process works the same: build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
 
-**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_journal.py`](python/vow_journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a subscription, a job, an approval and an agent.
+**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_core.Journal`](python/vow_core/journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a subscription, a job, an approval and an agent.
 
 ## Building with Bazel
 

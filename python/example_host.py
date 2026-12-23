@@ -10,8 +10,7 @@ They show the ways to survive a crash between deciding on an effect and performi
 import pathlib
 import tempfile
 
-from vow_client import Core
-from vow_journal import Journal, Unfinished
+from vow_core import Core, Journal, Unfinished
 
 
 def refund(journal, ticket, price, provider, bank):
