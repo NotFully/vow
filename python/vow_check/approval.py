@@ -2,7 +2,7 @@
 import inspect
 
 from .book import Book
-from .checks import NOTHING, Crash, Message, Silence, WorkFailed, begin, explore, then, turns
+from .checks import NOTHING, Crash, Message, begin, explore, happens, then, turns
 
 
 def check_approval(make, *, runs=2000, seconds=10, seed=None, watch=None, workers=3):
@@ -25,7 +25,7 @@ def check_approval(make, *, runs=2000, seconds=10, seed=None, watch=None, worker
     return explore(lambda: None, make, _drive, runs, seconds, seed, watch, workers, act="called `act`")
 
 
-class _Question:
+class Question:
     """What the core knows about one question. If it is put again after it was used up or called off, it has a new
     number there, and a yes that a person gave before doesn't count for it."""
 
@@ -65,32 +65,20 @@ def _drive(run):
 
     def known(question):
         if question not in questions:
-            questions[question] = _Question()
+            questions[question] = Question()
             run.books.append(questions[question].book)
         return questions[question]
 
     def does(worker, question, key):
         """The world's side of the action."""
-        luck = worker.random.random()
-        with explorer.lock:
-            if luck < 0.1 and (key is None or key not in keys):
-                explorer.note(worker, f"tries to do it for {question!r}, and it fails")
-                raise WorkFailed("the checker let this fail, and nothing was done")
-            if key is not None and key in keys:
-                if keys[key] != question:
-                    raise ValueError(f"the key {key!r} was used for the question {keys[key]!r}, and now for {question!r}")
-                explorer.note(worker, f"does it again with the key {key!r}, and nothing more happens")
-            else:
-                if key is not None:
-                    keys[key] = question
-                it = known(question)
-                why, run.acts = it.why, run.acts + 1
-                explorer.note(worker, f"does it for {question!r}")
-                if not it.acted() and not run.broken:
-                    run.book, run.broken = it.book, f"It was done for the question {question!r}, but {why}"
-            if luck > 0.9:
-                explorer.note(worker, "hears nothing back")
-                raise Silence("no answer came in time")
+        def effect():
+            it = known(question)
+            why = it.why
+            explorer.note(worker, f"does it for {question!r}")
+            if not it.acted() and not run.broken:
+                run.book, run.broken = it.book, f"It was done for the question {question!r}, but {why}"
+
+        happens(run, worker, keys, key, f"the question {question!r}", f"tries to do it for {question!r}", effect)
 
     def calls(mine, function, *arguments, asks=False):
         """Your function, with what it calls to ask and to act."""

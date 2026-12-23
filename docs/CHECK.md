@@ -8,7 +8,7 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [Approvals](#approvals) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [A library you rely on](#a-library-you-rely-on) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [Approvals](#approvals) · [Subscriptions](#subscriptions) · [Agents](#agents) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [A library you rely on](#a-library-you-rely-on) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
@@ -16,6 +16,8 @@ vow-check log jobs.jsonl # checks what really happened
 | An effect outside your storage: an email, a call to a bank or a model | `check_job`, `check_refund` |
 | Something that only one may have, or that there is only so much of | `check_booking`, `check_limit` |
 | Something that is done only after a person said yes | `check_approval` |
+| A subscription that charges for each period | `check_subscription` |
+| An AI agent with a budget, dangerous tools or a stop button | `check_agent` |
 | A rule that must always hold | `check_rule` |
 
 ## Any handler
@@ -335,6 +337,60 @@ def test_nothing_is_paid_without_a_yes():
 
 The checker clicks twice, clicks late, clicks on old questions, and lets workers die between the yes and the action. An action that was approved and never done isn't reported. If a question is asked again after it was used or called off, it needs a new yes. A click on the old question doesn't count as a yes to the new one, but your code gets only the id and can't tell the two apart. So give each new question an id of its own.
 
+## Subscriptions
+
+A scheduler says that a new period has begun, and your code charges for it. No period may be charged twice, and nothing may be charged once the customer has cancelled.
+
+```python
+from vow_check import check_subscription
+
+def test_each_month_is_charged_once():
+    def make(world):
+        plan = Plan(world.folder / "plan.db")
+
+        def due(period, charge):                       # the scheduler says that it has begun
+            plan.renew(period, pay=charge)
+
+        return due, plan.cancel, plan.resume           # without `resume`: `due, cancel`, or only `due`
+
+    check_subscription(make)
+```
+
+- Periods are the numbers 1, 2, 3 and so on. The scheduler may name one again, twice at once, or late, after the next one.
+- Call `charge(period)` where you would take the money. It may raise `WorkFailed`: nothing was taken. If it raises `TimeoutError`, it may have been taken. If the other side takes an idempotency key, pass `key=...`, and it takes nothing twice for the same key.
+- `cancel()` returns `False` if it didn't work, for example because a charge is under way. Returning nothing means that it did.
+
+A `due` that had begun before `cancel` came to its end may still charge, since nobody can tell which came first. One that begins later may not, even if it only finishes what a dead worker left. A period that is never charged isn't reported.
+
+## Agents
+
+An AI agent asks for tools, and your code decides. All that it does stays within a budget, a dangerous call needs a person's yes, and after a stop nothing more happens.
+
+```python
+from vow_check import check_agent
+
+def test_the_agent_is_guarded():
+    def make(world, budget):
+        guard = Guard(world.folder / "guard.db", budget)
+
+        def call(wanted, ask, do):                     # the agent wants to use a tool
+            guard.call(wanted.id, wanted.cost, wanted.dangerous, ask=ask, run=do)
+
+        def approve(question, do):                     # a person says yes
+            guard.approve(question, run=do)
+
+        return call, approve, guard.stop               # or only `call`, `(call, approve)`, `(call, None, stop)`
+
+    check_agent(make, budget=100)
+```
+
+- `wanted` has an `id`, a `cost` and `dangerous`. The same call may come again. Without `approve`, nothing is dangerous.
+- Call `ask(question)` where you would ask a person about this call, with the id that the yes will name. The yes counts for this call and for no other, so give each question an id of its own, such as the id of the call.
+- Call `do(id)` with the id of the call where you would use the tool. Each time costs the `cost` of the call. If it raises `WorkFailed`, nothing was done and it cost nothing. If it raises `TimeoutError`, it may have been done. With `key=...` it does nothing twice for the same key.
+- `stop()` returns `False` if it didn't work. Returning nothing means that it did. What had begun before that may still be done.
+
+The model itself isn't tested here, only the code between it and the tools. Two proved cores are the judges: `agent` for the budget and the stop, and `approval` for the yes.
+
 ## A rule of your own
 
 For anything else, write the rule yourself. The checker still brings the crashes, the races and the repeated messages.
@@ -410,6 +466,10 @@ The story is the shortest one that it found. `stands still` says where a worker 
 | went back for … | A request got more than it asked for, or all of them more than was paid (`check_refund`) |
 | was told yes while it is …'s | Two customers have it (`check_booking`) |
 | was done for the question …, but … | There was no yes for it, the yes was used up, or it had been called off (`check_approval`) |
+| was charged twice, was charged after … | A period cost money more than once, or after a cancellation (`check_subscription`) |
+| was spent, and the budget is … | All that the agent did costs more than it may spend (`check_agent`) |
+| is dangerous and was done, but … | There was no yes for this call, or it was used up (`check_agent`) |
+| was done after the agent had been stopped | It began after `stop` had come to its end (`check_agent`) |
 | got stuck | With `must_finish`: the work never went well, and nobody does it any more |
 
 A try that crashed may be repeated. Between the work and noting it, a worker can always die, and then somebody has to do it again. Only the other side can prevent that, if it takes an idempotency key.

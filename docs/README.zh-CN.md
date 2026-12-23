@@ -91,7 +91,7 @@ The end is one that no calm run gives.
   5. worker 1 ends with IntegrityError: UNIQUE constraint failed: seen.id
 ```
 
-`check_handler` 拿你的代码和它自己比较，所以平静时就存在的错误它看不出来。涉及金钱和预订时，由**经过证明**的核心来判断：`check_job` 用于不能做两次的事，例如发邮件或请求银行，`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_approval` 用于必须先得到人同意才能做的事，`check_limit` 用于数量有限的东西。`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
+`check_handler` 拿你的代码和它自己比较，所以平静时就存在的错误它看不出来。涉及金钱和预订时，由**经过证明**的核心来判断：`check_job` 用于不能做两次的事，例如发邮件或请求银行，`check_refund` 用于退款，`check_booking` 用于同一时间只能属于一位客户的东西，`check_approval` 用于必须先得到人同意才能做的事，`check_subscription` 用于每月扣款，`check_agent` 用于 AI 智能体的预算和停止，`check_limit` 用于数量有限的东西。`check_rule` 用于你自己的规则。`vow-check log events.jsonl` 在已经发生的事情的日志里查找同样的错误，不管写日志的程序用的是哪种语言。
 
 worker 默认是线程。在 `check_handler` 和 `check_rule` 中设置 `processes=True` 后，它们是会被 `kill -9` 杀死的[真实进程](CHECK.md#real-processes)。这样还能发现没有人删除的锁文件，以及只能保护单个进程的 `threading.Lock`。
 
