@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Six hosts, for the refund, order, subscription, job, approval and agent cores, with a fake bank, shop and some work.
+"""Eight hosts, for all cores but the coupon, with a fake bank, shop and some work.
 
-They show the ways to survive a crash between deciding on an effect and performing it:
+Six of them show the ways to survive a crash between deciding on an effect and performing it:
 - The other side doesn't know a repeated call: never repeat it, and let a person look, as `refund` does.
 - It takes an idempotency key: perform the effect again under its key, before anything newer, as `order` and `bill` do.
 - It is work that may be done again: count the try as failed, and let the core decide on another, as `work` does.
 - It can't be repeated and somebody may forbid it until the last moment: begin it once, as `act` and `guarded` do.
+
+The hosts for a booking and a stock perform nothing. They show what the core leaves to its host: several things that
+belong together, and who has taken what.
 """
 import pathlib
 import tempfile
@@ -184,6 +187,85 @@ def stop(journal, name):
     return journal.overtaken(name)
 
 
+def hold(journal, things, who, seconds):
+    """Holds all of these things, such as four seats, or none. The answer is ("held", until), ("yours",) if they are
+    confirmed already, or ("no", thing), which somebody else has.
+
+    `who` is the number of an order and not of a person, so that two orders of one person don't share a hold. An order
+    asks for the same things each time, and once it was told no by `hold` or `confirm`, it needs a new number. Asking
+    again doesn't prolong a hold beyond its `seconds`. If this dies halfway, what it holds is free again after them.
+    """
+    now, ends = int(journal.clock()), []
+    for thing in sorted(things):
+        start, command = journal.start(thing, f"booking {seconds}"), f"hold {who} {now} {now + seconds}"
+        effect = journal.peek(thing, start, command)
+        if effect[0] == "holds":  # a no isn't stored, however often people ask for what is gone
+            effect = journal.tell(thing, start, command).effect
+        if effect[0] == "holds":
+            ends.append(effect[3])
+        elif effect[0] != "yours":
+            for other in things:
+                if journal.started(other):
+                    journal.tell(other, None, f"drop {who}")
+            return ("no", thing)
+    return ("held", min(ends)) if ends else ("yours",)
+
+
+def confirm(journal, things, who):
+    """Says whether all of these things are the order's now, for good. If one hold was over, it gets none of them, and
+    what it has paid has to go back.
+
+    If this dies, some may be confirmed and others not. So call it again until there is an answer.
+    """
+    now = int(journal.clock())
+    if not all(journal.started(thing) for thing in things):  # `hold` has died halfway, or was never called
+        release(journal, things, who)
+        return False
+    for thing in sorted(things):
+        effect = journal.tell(thing, None, f"confirm {who} {now}").effect
+        if effect[0] == "expired":
+            # Another worker for this order may have read the clock earlier, and may still confirm it. After this it
+            # can't, or it already has.
+            journal.tell(thing, None, f"drop {who}")
+            effect = journal.tell(thing, None, f"confirm {who} {now}").effect
+        if effect[0] not in ("booked", "yours"):
+            release(journal, things, who)
+            return False
+    return True
+
+
+def release(journal, things, who):
+    """Gives up what this order holds or has confirmed. Call it again if it dies."""
+    for thing in things:
+        if journal.started(thing):
+            journal.tell(thing, None, f"drop {who}")
+            journal.tell(thing, None, f"cancel {who}")
+
+
+def take(journal, name, capacity, who, number):
+    """Takes so many from a stock, once for each order. The answer is ("given", number), ("not_enough",), or
+    ("given_back",) if the order has returned them since.
+
+    An order that was told no needs a new number to ask again. The journal needs `performs={"given"}`. Then
+    `journal.undone()` lists what is out.
+    """
+    start = journal.start(name, f"stock {capacity}")  # a new capacity is only for new stocks
+    decision = journal.tell(name, start, f"take {number}", f"take {who}")
+    if decision.effect[0] == "given" and not decision.new and decision.key not in {d.key for d in journal.undone(name)}:
+        return ("given_back",)
+    return decision.effect
+
+
+def give_back(journal, name, capacity, who, number):
+    """Returns what this order took, once. The core only counts, so this makes sure that it was taken.
+
+    If the order hasn't asked yet, it takes them here and returns them, and its late `take` hears that they are back.
+    """
+    taken = journal.tell(name, journal.start(name, f"stock {capacity}"), f"take {number}", f"take {who}")
+    if taken.effect[0] == "given":
+        journal.tell(name, None, f"return {number}", f"return {who}", ends=(taken, {"returned": "given back"}))
+
+
 def main():
     folder = tempfile.TemporaryDirectory()
     refunds = Journal(pathlib.Path(folder.name) / "refunds.db", Core("refund"), redo=False, performs={"send_back"})
@@ -272,6 +354,25 @@ def main():
     print("E1, stopped, and begun by then:", stop(agents, "E1"))
     print("E1, after the stop:", *run())
     assert ran == ["rm -r old"]
+
+    seats = Journal(pathlib.Path(folder.name) / "seats.db", Core("booking"), redo=False, clock=lambda: now[0])
+    print("order 1 wants two seats:", *hold(seats, ["F1", "F2"], 1, 600))
+    print("order 2 wants the second and another:", *hold(seats, ["F2", "F3"], 2, 600))
+    print("order 3 gets the other, since order 2 kept nothing:", *hold(seats, ["F3"], 3, 600))
+    print("order 1 has paid:", confirm(seats, ["F1", "F2"], 1))
+    now[0] += 600
+    print("order 3 has paid too late:", confirm(seats, ["F3"], 3))
+    assert hold(seats, ["F1", "F2"], 1, 600) == ("yours",) and hold(seats, ["F3"], 4, 600)[0] == "held"
+    assert not confirm(seats, ["F3", "F4"], 4) and hold(seats, ["F3"], 5, 600)[0] == "held"  # nobody has held F4
+
+    goods = Journal(pathlib.Path(folder.name) / "goods.db", Core("stock"), redo=False, performs={"given"})
+    print("order 1 takes 2 of 3:", *take(goods, "G", 3, 1, 2))
+    print("order 1, the same request:", *take(goods, "G", 3, 1, 2))
+    print("order 2 wants 2 as well:", *take(goods, "G", 3, 2, 2))
+    give_back(goods, "G", 3, 1, 2)
+    give_back(goods, "G", 3, 1, 2)
+    print("order 3, once order 1 has returned them, twice:", *take(goods, "G", 3, 3, 3))
+    assert take(goods, "G", 3, 1, 2) == ("given_back",) and take(goods, "G", 3, 4, 1) == ("not_enough",)
 
 
 if __name__ == "__main__":

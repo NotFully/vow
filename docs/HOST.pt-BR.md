@@ -60,7 +60,7 @@ jobs = PostgresJournal(db, Core("job"), redo=False)
 
 Se a conexão cair, ninguém sabe se a última chamada foi gravada. Por isso, capture o erro, abra um novo diário e recomece o host do início, como depois de uma falha. Um Postgres com `synchronous_commit = off` é recusado, porque pode esquecer uma decisão depois que o dinheiro já saiu. O mesmo pode acontecer quando uma réplica assíncrona assume.
 
-Este é o host completo de uma tarefa, tirado de [`example_host.py`](../python/example_host.py). Ao lado dele estão os de um reembolso, de um pedido, de uma assinatura, de uma aprovação e de um agente.
+Este é o host completo de uma tarefa, tirado de [`example_host.py`](../python/example_host.py). Ao lado dele estão os de um reembolso, de um pedido, de uma assinatura, de uma aprovação, de um agente, de uma reserva e de um estoque. O da reserva segura vários lugares juntos, ou nenhum.
 
 ```python
 def work(journal, name, limit, do, lease):

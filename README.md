@@ -325,7 +325,7 @@ In the second call the host, which is your service, died after `send_back` and d
 
 Your own process works the same: build it, and write `Core("promo").decide("coupon 2", ["use"])`. The words are those of its `src/host.rt`.
 
-**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_core.Journal`](python/vow_core/journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a subscription, a job, an approval and an agent.
+**The core is only as good as the host around it**, and that is where things go wrong. Read [the rules for hosts](docs/HOST.md) before you write one. [`vow_core.Journal`](python/vow_core/journal.py) keeps most of them for you, and [`example_host.py`](python/example_host.py) has complete hosts for a refund, an order, a subscription, a job, an approval, an agent, a booking and a stock.
 
 ## Building with Bazel
 

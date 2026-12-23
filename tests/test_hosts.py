@@ -22,8 +22,10 @@ import warnings
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "python"))
 import example_host  # noqa: E402
-from example_host import act, bill, cancel, catch_up, guarded, order, refund, revoke, settle, stop, work  # noqa: E402
-from vow_check import Broken, TooFewRuns, check_agent, check_handler, check_job, check_limit, check_rule, check_subscription  # noqa: E402
+from example_host import (  # noqa: E402
+    act, bill, cancel, catch_up, confirm, give_back, guarded, hold, order, refund, release, revoke, settle, stop, take, work,
+)
+from vow_check import Broken, TooFewRuns, check_agent, check_booking, check_handler, check_job, check_limit, check_rule, check_subscription  # noqa: E402
 from vow_core import Core, Journal, Unfinished, journal as sqlite_journal  # noqa: E402
 
 
@@ -403,7 +405,7 @@ def race_orders(folder, rounds):
         assert list(done.values()) == [("issue",), ("send_back", 1, 5000)], done
 
 
-def confirm(folder):
+def confirmed_each_time(folder):
     """The bank declines. Each confirmation by a person allows one more try, however often they click."""
     journal, sent = refunds(folder / "confirm.db"), []
     answers = iter([False, False, True])
@@ -550,7 +552,7 @@ def late_worker(folder):
     assert work(journal, "J", 9, do, lease=60) == ("finished",) and tries == [1, 2]  # and the new limit does no harm
 
 
-def hold(path):
+def hold_lock(path):
     """Holds the lock of process A for a moment."""
     if POSTGRES:
         db = connect(schema_of(path))
@@ -575,7 +577,7 @@ def interrupted(folder):
     waiting, other = Journal(path, Core("approval"), False), Journal(path, Core("approval"), False)
     signal.signal(signal.SIGALRM, ring)
     for i in range(30):
-        holder = fork(lambda: hold(path))
+        holder = fork(lambda: hold_lock(path))
         time.sleep(0.005)
         signal.setitimer(signal.ITIMER_REAL, 0.001 + i / 1000)
         try:
@@ -949,9 +951,89 @@ def agent_judged(world, budget):
     return call, approve, stopped
 
 
-def stock_taken(world, limit):
-    opened = opener(world, "stock")
-    return lambda: opened().tell("S", f"stock {limit}", "take 1").effect[0] == "given"
+def booking_judged(world):
+    """One seat. The checker counts parts of a second, and the host only whole ones, so it holds for one more."""
+    opened, number = opener(world, "booking"), {"ann": 1, "bob": 2, "eve": 3}
+    return (
+        lambda who: hold(opened(), ["S"], number[who], 61)[0] != "no",
+        lambda who: confirm(opened(), ["S"], number[who]),
+        lambda who: release(opened(), ["S"], number[who]),
+    )
+
+
+def seats_killed(world):
+    """Order 1 holds two seats, and one of them not for long. It has to get both or none, whoever else wants them."""
+    opened, told, seats = opener(world, "booking"), Notes(world.folder / "told.db"), ["A", "B"]
+    first, now = opened(), int(world.clock())
+    first.tell("A", "booking 600", f"hold 1 {now} {now + 600}")
+    first.tell("B", "booking 600", f"hold 1 {now - 570} {now + 30}")
+    first.db.close()  # workers are copies of this process, and must not share it
+
+    def has(who):
+        journal = opened()
+        return [journal.peek(seat, None, f"confirm {who} {2**63}")[0] == "yours" for seat in seats]
+
+    def pays(message):
+        told.add(f"1 {confirm(opened(), seats, 1)}")
+
+    def rival(message):
+        who = time.time_ns()  # a new order each time
+        if hold(opened(), seats, who, 600)[0] == "held" and confirm(opened(), seats, who):
+            told.add(f"{who} True")
+
+    def rule():
+        answers = [line.split() for line in told.all()]
+        happy = {int(who) for who, yes in answers if yes == "True"}
+        assert len(happy) <= 1, f"two orders were told that the seats are theirs: {happy}"
+        assert all(all(has(who)) for who in happy), "an order was told yes, and hasn't got all of its seats"
+        assert ["1", "False"] not in answers or not any(has(1)), "an order was told no, and has a seat"
+
+    return [pays, pays, rival], rule
+
+
+def stock_judged(world, limit):
+    opened, number, out = opener(world, "stock", performs={"given"}), iter(range(1, 1000)), []
+
+    def takes():
+        who = next(number)
+        if take(opened(), "S", limit, who, 1)[0] != "given":
+            return False
+        out.append(who)
+        return True
+
+    def gives_back():
+        give_back(opened(), "S", limit, out.pop(), 1)
+
+    return takes, gives_back
+
+
+def stock_killed(world):
+    """Three orders want one each of two, and return it. Their messages come again and in any order."""
+    opened, told = opener(world, "stock", performs={"given"}), Notes(world.folder / "told.db")
+
+    def rule():
+        journal = opened()
+        out = len(journal.undone("S"))
+        asked = [line for line in told.all() if line.startswith("asks")]
+        assert out <= min(2, len(asked)), f"{out} are out, and {len(asked)} orders have asked for one each"
+        free = [n for n in (1, 2) if journal.peek("S", "stock 2", f"take {n}")[0] == "given"]
+        assert len(free) == 2 - out, f"{out} are out, and the core would still give {len(free)}"
+        assert "late" not in told.all(), "an order has returned it, and was told afterwards that it has it"
+
+    def comes(message):
+        who = int(message.id.split("-")[1]) % 3
+        told.add(f"asks {who}", f"asks {who}")
+        back = f"back {who}" in told.all()
+        if take(opened(), "S", 2, who, 1)[0] == "given" and back:
+            told.add("late")
+
+    def goes(message):
+        who = int(message.id.split("-")[1]) % 3
+        told.add(f"asks {who}", f"asks {who}")
+        give_back(opened(), "S", 2, who, 1)
+        told.add(f"back {who}")
+
+    return [comes, comes, goes], rule
 
 
 class Unlocked(Journal):
@@ -975,7 +1057,10 @@ def look_further(full):
         ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
         ("subscription host, by a proved core", lambda: check_subscription(subscription_judged, **options)),
         ("agent host, by proved cores", lambda: check_agent(agent_judged, **options)),
-        ("journal with a stock", lambda: check_limit(stock_taken, 3, **options)),
+        ("booking host, by a proved core", lambda: check_booking(booking_judged, hold_for=60, **options)),
+        ("booking host with two seats, by kill -9", lambda: check_rule(seats_killed, **killed)),
+        ("stock host, by a proved core", lambda: check_limit(stock_judged, 3, **options)),
+        ("stock host, by kill -9", lambda: check_rule(stock_killed, **killed)),
     ]
     if POSTGRES:
         checks += [
@@ -984,6 +1069,8 @@ def look_further(full):
             ("order host, by cut connections", lambda: check_handler(cut(orders_killed), **options)),
             ("subscription host, by cut connections", lambda: check_rule(cut(bills_killed), **options)),
             ("agent host, by cut connections", lambda: check_rule(cut(agent_killed), **options)),
+            ("booking host with two seats, by cut connections", lambda: check_rule(cut(seats_killed), **options)),
+            ("stock host, by cut connections", lambda: check_rule(cut(stock_killed), **options)),
         ]
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", TooFewRuns)  # a slow machine is no bug, so it is only printed
@@ -1041,7 +1128,7 @@ def main():
         print("[ok] refund host: 300 races of two workers, and the money left once in each")
         race_orders(folder, 100)
         print("[ok] order host: 100 races with a shop that times out, and each effect is performed once, in order")
-        confirm(folder)
+        confirmed_each_time(folder)
         print("[ok] refund host: each new try needs its own confirmation")
         older_first(folder)
         print("[ok] order host: older effects first, and a declined one goes to a person", flush=True)

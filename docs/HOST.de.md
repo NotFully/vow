@@ -60,7 +60,7 @@ jobs = PostgresJournal(db, Core("job"), redo=False)
 
 Geht die Verbindung verloren, weiß niemand, ob der letzte Aufruf gespeichert wurde. Fang den Fehler also ab, öffne ein neues Journal und starte den Host von vorn, wie nach einem Absturz. Ein Postgres mit `synchronous_commit = off` wird abgelehnt, weil es eine Entscheidung vergessen kann, wenn das Geld schon weg ist. Dasselbe kann passieren, wenn eine asynchrone Replik übernimmt.
 
-Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung, eine Bestellung, ein Abonnement, eine Freigabe und einen Agenten.
+Das ist der ganze Host für einen Auftrag aus [`example_host.py`](../python/example_host.py). Daneben stehen die für eine Erstattung, eine Bestellung, ein Abonnement, eine Freigabe, einen Agenten, eine Buchung und einen Lagerbestand. Der für eine Buchung hält mehrere Plätze zusammen oder keinen.
 
 ```python
 def work(journal, name, limit, do, lease):
