@@ -339,7 +339,7 @@ En tu propio módulo, añade la dependencia de `vow` e indica dónde está Rattl
 
 ```python
 # MODULE.bazel
-bazel_dep(name = "vow", version = "0.1.1")
+bazel_dep(name = "vow", version = "0.2.0")
 bazel_dep(name = "rattle")
 local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
 ```

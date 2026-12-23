@@ -339,7 +339,7 @@ In your own module, depend on `vow` and say where Rattle is, since only your mod
 
 ```python
 # MODULE.bazel
-bazel_dep(name = "vow", version = "0.1.1")
+bazel_dep(name = "vow", version = "0.2.0")
 bazel_dep(name = "rattle")
 local_path_override(module_name = "rattle", path = "/path/to/rattle/rattle")
 ```
