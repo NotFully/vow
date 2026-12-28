@@ -93,7 +93,8 @@ class Short(collections.namedtuple("Short", "story without")):
 WAYS = ("waits", "dies", "passes")
 SHORTEN = 3  # seconds for leaving out what a story doesn't need
 TRIES = 5  # of a given seed, since a matter of milliseconds may not show the first time
-STOPS = 199  # of one worker, that are tried one after the other
+STOPS = 1000  # of one worker, that are tried one after the other
+ROUND = 100  # so many of them in one way, before it is the turn of the next way
 
 
 def plans(tried, complete):
@@ -102,16 +103,17 @@ def plans(tried, complete):
     `complete` gets a yes or no when the first story is over."""
     yield Plan(0, WAYS[0], 1)
     for story in itertools.count():
-        most, whole = 0, True
-        for what in CUTS + WAYS if tried[-1].world._cutter.proxies else WAYS:
-            for stop in range(1, STOPS + 1):
-                yield Plan(story, what, stop)
-                if not tried[-1].reached:
-                    break
-                most = max(most, stop if what in WAYS else 0)
-            else:
-                whole = False  # there are more places than that
-        complete.append(whole)
+        most = 0
+        ways = list(CUTS + WAYS if tried[-1].world._cutter.proxies else WAYS)
+        for begin in range(1, STOPS + 1, ROUND):
+            for what in ways[:]:
+                for stop in range(begin, begin + ROUND):
+                    yield Plan(story, what, stop)
+                    if not tried[-1].reached:
+                        ways.remove(what)
+                        break
+                    most = max(most, stop if what in WAYS else 0)
+        complete.append(not ways)  # or there are more places than that
         r = random.Random(story)
         for _ in range(min(most * most, 20)):
             yield Plan(story, r.choice(WAYS), r.randint(1, most), r.randint(1, most))
