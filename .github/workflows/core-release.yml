@@ -38,14 +38,16 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/core" && "$RUNNER_TEMP/core/bin/pip" -q install dist/core/*.whl "psycopg[binary]==3.3.10"
           cp python/example_host.py tests/installed_core.py "$RUNNER_TEMP"
           cd / && "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/example_host.py"
-          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py"
+          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py" proved
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: dist
+          name: core-x86_64-linux
           path: dist/core/
           if-no-files-found: error
+  plain:
+    uses: ./.github/workflows/plain.yml
   publish:
-    needs: build
+    needs: [build, plain]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -55,6 +57,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: dist
+          pattern: core-*
+          merge-multiple: true
           path: dist/
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1

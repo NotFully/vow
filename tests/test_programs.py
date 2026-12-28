@@ -173,4 +173,5 @@ def main():
         print(f"[ok] {name}: {HISTORIES} random histories, {len(MALFORMED[name])} malformed ones")
 
 
-main()
+if __name__ == "__main__":
+    main()

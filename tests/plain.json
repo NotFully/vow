@@ -1,0 +1,74 @@
+{
+ "agent": {
+  "said": "0617ae2aa9691d791e288e2a649548fbb537f5ae06656065e6ffa84d20b056bd",
+  "statuses": {
+   "0": 127,
+   "2": 867,
+   "1": 67
+  }
+ },
+ "approval": {
+  "said": "5a5ced184e70a0e2d29c327a21167873e4af6970c0140a55d1c2b0faa3d6cefc",
+  "statuses": {
+   "0": 109,
+   "2": 883,
+   "1": 67
+  }
+ },
+ "booking": {
+  "said": "13d668b7aa71303d706a09415762267043af6b2cb4cad6116256a9083bc07172",
+  "statuses": {
+   "0": 135,
+   "2": 847,
+   "1": 81
+  }
+ },
+ "coupon": {
+  "said": "8d05fd808ed11cd3f0de052c547b1be81379ca98530b9b08a38cd7342d108ac5",
+  "statuses": {
+   "0": 118,
+   "2": 864,
+   "1": 77
+  }
+ },
+ "job": {
+  "said": "b8069c4422c2048de3beb376e59704598e4601d81541f42af7d731d3d9de8e1b",
+  "statuses": {
+   "0": 120,
+   "2": 867,
+   "1": 74
+  }
+ },
+ "order": {
+  "said": "880527e715bff22162bfc2f60e9804a3d0639777ce9529fd6c6c3e2dd8af3e5a",
+  "statuses": {
+   "0": 136,
+   "2": 861,
+   "1": 72
+  }
+ },
+ "refund": {
+  "said": "a252be4c46887bf405d7f35b293ce8031b6d70cf3c0cb91d6346e89d6833d390",
+  "statuses": {
+   "0": 116,
+   "2": 870,
+   "1": 77
+  }
+ },
+ "stock": {
+  "said": "e8e61f7009be76419d5595016e3b9882508df232c1ba4e858e2ba6486e1a7144",
+  "statuses": {
+   "0": 128,
+   "2": 855,
+   "1": 77
+  }
+ },
+ "subscription": {
+  "said": "1bc35703ede3e9f6de77afbd274b4d74498864a5ded6a01871a8930f7652613c",
+  "statuses": {
+   "0": 106,
+   "2": 883,
+   "1": 71
+  }
+ }
+}
