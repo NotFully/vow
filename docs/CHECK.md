@@ -455,7 +455,7 @@ In Python, `check_log(events, limit=3)` takes dicts and returns a report with `f
 
 ## Reading the story
 
-The story is the shortest one that it found. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. In `'3-unanswered-2'` its 2nd request through a [proxy](#cut-connections) is carried out, and the answer is lost. Threads and databases have a will of their own, so the seed is tried up to five times. If it was a matter of milliseconds, the story says so.
+The story is the shortest one that it found, and turns that the bug doesn't need are left out. `stands still` says where a worker was stopped while the others went on, and that is often the line to look at. `seed=` brings the same run back. It is a number, or text such as `'3-dies-7'`: in story 3, the first worker dies at its 7th stop. In `'3-unanswered-2'` its 2nd request through a [proxy](#cut-connections) is carried out, and the answer is lost. `'216-without-3.7-9'` is run 216, which is up to chance, without its turns 3 and 7 to 9. A seed belongs to the version of vow-check that gave it. Threads and databases have a will of their own, so the seed is tried up to five times. If it was a matter of milliseconds, the story says so.
 
 | It says | It means |
 |---|---|

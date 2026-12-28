@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import functools
+import itertools
 import os
 import re
 import sqlite3
@@ -14,7 +15,7 @@ from pathlib import Path
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
-from vow_check import explore  # noqa: E402
+from vow_check import checks, explore  # noqa: E402
 from vow_check import (  # noqa: E402
     Broken, TooFewRuns, WorkFailed, check_agent, check_approval, check_booking, check_handler, check_job, check_limit,
     check_refund, check_rule, check_subscription, proved,
@@ -1385,6 +1386,7 @@ def misuse():
         (lambda: check_job(by_delivery, watch=ME, runs=0), "from 1"),
         (lambda: check_job(by_delivery, watch=ME, seed="12"), "no seed '12'"),
         (lambda: check_job(by_delivery, watch=ME, seed="abc-waits-1"), "no seed 'abc-waits-1'"),
+        (lambda: check_job(by_delivery, watch=ME, seed="12-without-"), "no seed '12-without-'"),
         (lambda: check_handler(exits_by_itself, watch=ME, seconds=1, **real), "with exit code 3"),
         (lambda: check_handler(lambda world: (lambda message: None, lambda: threading.Lock()), watch=ME, **real), "pickle"),
     ):
@@ -1444,6 +1446,23 @@ def tells_what_it_missed():
     print("[ok] says where nobody was stopped, and when the runs were too few", flush=True)
 
 
+def leaves_out_what_a_story_does_not_need():
+    for text, turns in (("12-without-0", (0,)), ("12-without-0-2.4.7-8", (0, 1, 2, 4, 7, 8))):
+        assert checks.Short.read(text) == (12, turns) and str(checks.Short(12, turns)) == text, text
+    plans, checks.plans = checks.plans, lambda *_: itertools.count(10**6)  # only runs that are up to chance
+    try:
+        for name, check, _ in WRONG:
+            if name in ("two clicks", "a budget checked, then spent"):
+                try:
+                    raise SystemExit(f"{name}: not found in {check(watch=ME, seconds=20 * SECONDS)}")
+                except Broken as error:
+                    steps = len(re.findall(r"^ *\d+\. ", str(error), re.M))
+                    assert steps <= 8, f"{name}: a story of {steps} steps\n{error}"
+    finally:
+        checks.plans = plans
+    print("[ok] a story leaves out what it doesn't need", flush=True)
+
+
 def main():
     chosen = sys.argv[1] if len(sys.argv) > 1 else ""
     warnings.simplefilter("ignore", TooFewRuns)  # these checks are short
@@ -1480,6 +1499,7 @@ def main():
     assert chosen != "wrong" or not left, f"threads were left behind: {left}"  # `lock_by_hand` may leave some
     assert not os.environ.get("VOW_CHECK_PLAIN") or not proved()
     if chosen != "right":
+        leaves_out_what_a_story_does_not_need()
         tells_what_it_missed()
         sleepers()
         long_loops()

@@ -438,6 +438,7 @@ class Explorer:
         self.places, self.stopped = set(), set()  # the lines of the functions that workers came to, and where they were stopped
         self.other_loop = None
         self.hot, self.salt = {}, None  # with a salt, this run stops at some lines each time that somebody comes there
+        self.turn, self.moved = None, None  # the turn of a run that is up to chance, and who came or went on in it
         self.at_work = set()  # those who are inside the work: they go first, and the clock waits for them
 
     def is_hot(self, line):
@@ -479,6 +480,7 @@ class Explorer:
         self.count += 1
         kind = Process if self.processes else Worker
         worker = kind(self, f"worker {self.count}", action, finished, self.random.random(), traced)
+        worker.born, self.moved = self.turn, worker
         worker.begin()
         self.live.append(worker)
         return worker
@@ -487,6 +489,7 @@ class Explorer:
         """Lets it run to its next stop, or until it seems to wait for somebody else."""
         if order != "stop":
             self._switch(worker)
+        self.moved = worker
         worker.tell(order)
         patience = REMOTE if self.world._cutter.proxies else SLOWER if self.processes else PATIENCE
         self._listen(worker, max(patience, DISK) if self.world._on_disk else patience)
