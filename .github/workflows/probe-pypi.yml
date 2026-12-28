@@ -1,0 +1,27 @@
+name: probe-pypi
+on:
+  push:
+    branches: [probe-pypi]
+permissions:
+  contents: read
+jobs:
+  installed:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04, kind: proved}
+          - {runner: ubuntu-24.04-arm, kind: plain}
+          - {runner: macos-15-intel, kind: plain}
+          - {runner: macos-15, kind: plain}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: |
+          cp python/example_host.py tests/installed_core.py "$RUNNER_TEMP"
+          python3 -m venv "$RUNNER_TEMP/core"
+          cd / && "$RUNNER_TEMP/core/bin/pip" install --no-cache-dir --index-url https://pypi.org/simple --only-binary :all: vow-core==0.2.0
+          "$RUNNER_TEMP/core/bin/python" -m vow_core
+          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/example_host.py"
+          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py" ${{ matrix.kind }}
