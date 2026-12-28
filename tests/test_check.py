@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
 from vow_check import checks, explore  # noqa: E402
 from vow_check import (  # noqa: E402
     Broken, TooFewRuns, WorkFailed, check_agent, check_approval, check_booking, check_handler, check_job, check_limit,
-    check_refund, check_rule, check_subscription, proved,
+    check_order, check_refund, check_rule, check_subscription, proved,
 )
 
 ME = [sys.modules[__name__]]
@@ -1054,6 +1054,140 @@ def taken_up_after_the_end(world):
     return due, cancel, resume
 
 
+# Orders
+
+
+def ordered(world, due, claim="UPDATE orders SET state = 'paid' WHERE state = 'open' AND ? = ?"):
+    """Whoever writes down first that it is paid may issue it."""
+    connect = database(
+        world, "CREATE TABLE orders (state TEXT)", "INSERT INTO orders VALUES ('open')",
+        "CREATE TABLE back (id TEXT PRIMARY KEY, amount INTEGER)")
+
+    def run(statement, *values):
+        db = connect()
+        cursor = db.execute(statement, values)
+        rows, changed = cursor.fetchall(), cursor.rowcount
+        db.close()
+        return rows if cursor.description else changed == 1
+
+    def pay(payment, issue):
+        if run(claim, payment.amount, due):
+            try:
+                issue()
+            except WorkFailed:
+                run("UPDATE orders SET state = 'open'")
+
+    return run, pay, lambda: run("UPDATE orders SET state = 'cancelled' WHERE state = 'open'")
+
+
+def order_claims(world, due):
+    return ordered(world, due)[1:]
+
+
+def order_is_the_key(world, due):
+    run, _, cancel = ordered(world, due)
+
+    def pay(payment, issue):
+        if payment.amount == due:
+            run("UPDATE orders SET state = 'paid' WHERE state = 'open'")
+            if run("SELECT 1 FROM orders WHERE state = 'paid'"):
+                issue(key="order")
+                run("UPDATE orders SET state = 'issued'")
+
+    def refund(request, send):
+        if run("INSERT OR IGNORE INTO back SELECT ?1, ?2 WHERE (SELECT state FROM orders) IN ('paid', 'issued') "
+               "AND (SELECT coalesce(sum(amount), 0) FROM back) + ?2 <= ?3", request.id, request.amount, due):
+            send(request.amount)
+
+    return pay, cancel, refund
+
+
+def order_async(world, due):
+    left = [True]
+
+    async def pay(payment, issue):
+        if payment.amount == due and left and left.pop():
+            await issue()
+
+    async def cancel():
+        return bool(left and left.pop())
+
+    return pay, cancel
+
+
+def order_marked_after(world, due):
+    run, _, _ = ordered(world, due)
+
+    def pay(payment, issue):
+        if payment.amount == due and run("SELECT 1 FROM orders WHERE state = 'open'"):
+            issue()
+            run("UPDATE orders SET state = 'issued'")
+
+    return pay
+
+
+def order_told_apart_by_payment(world, due):
+    run, _, _ = ordered(world, due)
+
+    def pay(payment, issue):
+        if payment.amount == due and run("INSERT OR IGNORE INTO back VALUES (?, 0)", payment.id):
+            issue()
+
+    return pay
+
+
+def order_for_any_amount(world, due):
+    return ordered(world, due, "UPDATE orders SET state = 'paid' WHERE state = 'open' AND ? <= ?")[1]
+
+
+def order_never_cancelled(world, due):
+    return ordered(world, due, "UPDATE orders SET state = 'paid' WHERE state != 'paid' AND ? = ?")[1:]
+
+
+def order_cancelled_in_two_steps(world, due):
+    run, pay, _ = ordered(world, due)
+
+    def cancel():
+        [(state,)] = run("SELECT state FROM orders")
+        if state == "paid":
+            return False
+        return run("UPDATE orders SET state = 'cancelled'")
+
+    return pay, cancel
+
+
+def order_forgets_that_it_was_issued(world, due):
+    """A refund changes the state, and then the bank tells of the same payment again."""
+    run, pay, _ = ordered(world, due, "UPDATE orders SET state = 'paid' WHERE state != 'paid' AND ? = ?")
+
+    def refund(request, send):
+        if run("UPDATE orders SET state = 'refunded' WHERE state = 'paid'"):
+            send(request.amount)
+
+    return pay, None, refund
+
+
+def order_paid_back_unpaid(world, due):
+    run, pay, cancel = ordered(world, due)
+
+    def refund(request, send):
+        if run("INSERT OR IGNORE INTO back SELECT ?1, ?2 WHERE (SELECT coalesce(sum(amount), 0) FROM back) + ?2 <= ?3",
+               request.id, request.amount, due):
+            send(request.amount)
+
+    return pay, cancel, refund
+
+
+def order_paid_back_twice(world, due):
+    run, pay, cancel = ordered(world, due)
+
+    def refund(request, send):
+        if run("SELECT 1 FROM orders WHERE state = 'paid'") and run("INSERT OR IGNORE INTO back VALUES (?, 0)", request.id):
+            send(request.amount)
+
+    return pay, cancel, refund
+
+
 # Agents
 
 
@@ -1242,6 +1376,14 @@ WRONG = [
     ("resumed from scratch", functools.partial(check_subscription, resumed_from_scratch), "was charged twice"),
     ("charged though cancelled", functools.partial(check_subscription, never_cancelled), "had been cancelled"),
     ("taken up after the end", functools.partial(check_subscription, taken_up_after_the_end), "had been cancelled"),
+    ("an order marked after", functools.partial(check_order, order_marked_after), "was issued twice"),
+    ("two payments, two orders", functools.partial(check_order, order_told_apart_by_payment), "was issued twice"),
+    ("an order for any amount", functools.partial(check_order, order_for_any_amount), "it costs 100"),
+    ("issued though cancelled", functools.partial(check_order, order_never_cancelled), "had been cancelled|had been issued"),
+    ("cancelled in two steps", functools.partial(check_order, order_cancelled_in_two_steps), "had been cancelled|had been issued"),
+    ("issued again after a refund", functools.partial(check_order, order_forgets_that_it_was_issued), "was issued twice"),
+    ("paid back, and never paid", functools.partial(check_order, order_paid_back_unpaid), "nothing had been paid"),
+    ("an order paid back twice", functools.partial(check_order, order_paid_back_twice), "only 100 was paid"),
     ("a budget checked, then spent", functools.partial(check_agent, agent_checks_then_pays), "the budget is 100"),
     ("a call paid once, done twice", functools.partial(check_agent, agent_pays_once), "the budget is 100"),
     ("an agent that goes on", functools.partial(check_agent, agent_cant_be_stopped), "had been stopped"),
@@ -1288,6 +1430,9 @@ RIGHT = [
     ("a period that is claimed", functools.partial(check_subscription, period_claims)),
     ("a period as the key", functools.partial(check_subscription, period_is_the_key)),
     ("an async subscription", functools.partial(check_subscription, period_async)),
+    ("an order that is claimed", functools.partial(check_order, order_claims)),
+    ("an order as the key", functools.partial(check_order, order_is_the_key)),
+    ("an async order", functools.partial(check_order, order_async)),
     ("an agent that reserves", functools.partial(check_agent, agent_reserves)),
     ("an agent with keys", functools.partial(check_agent, agent_with_keys)),
     ("an async agent", functools.partial(check_agent, agent_async)),
@@ -1378,6 +1523,8 @@ def misuse():
         (lambda: check_rule(lambda world: None, watch=ME), "(actions, rule)"),
         (lambda: check_approval(lambda world: None, watch=ME), "(run, approve)"),
         (lambda: check_subscription(lambda world: None, watch=ME), "(due, cancel)"),
+        (lambda: check_order(lambda world, due: None, watch=ME), "(pay, cancel, refund)"),
+        (lambda: check_order(order_async, due=0, watch=ME), "from 1"),
         (lambda: check_agent(lambda world, budget: None, watch=ME), "(call, approve)"),
         (lambda: check_agent(agent_async, budget=0, watch=ME), "from 1"),
         (lambda: check_handler(lambda world: None, watch=ME), "(actions, state)"),

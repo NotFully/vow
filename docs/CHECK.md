@@ -8,12 +8,13 @@ vow-check                # a demo
 vow-check log jobs.jsonl # checks what really happened
 ```
 
-**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Bookings](#bookings) · [Approvals](#approvals) · [Subscriptions](#subscriptions) · [Agents](#agents) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [A library you rely on](#a-library-you-rely-on) · [Options](#options) · [What it can't see](#what-it-cant-see)
+**Contents:** [Any handler](#any-handler) · [Real processes](#real-processes) · [Cut connections](#cut-connections) · [Celery and SQS](#celery-and-sqs) · [What must not happen twice](#what-must-not-happen-twice) · [What there is only so much of](#what-there-is-only-so-much-of) · [Refunds](#refunds) · [Orders](#orders) · [Bookings](#bookings) · [Approvals](#approvals) · [Subscriptions](#subscriptions) · [Agents](#agents) · [A rule of your own](#a-rule-of-your-own) · [Logs](#logs) · [Reading the story](#reading-the-story) · [Leases and clocks](#leases-and-clocks) · [A library you rely on](#a-library-you-rely-on) · [Options](#options) · [What it can't see](#what-it-cant-see)
 
 | You have | Take |
 |---|---|
 | A handler or a request that changes your storage | `check_handler` |
 | An effect outside your storage: an email, a call to a bank or a model | `check_job`, `check_refund` |
+| An order that is fulfilled once it is paid | `check_order` |
 | Something that only one may have, or that there is only so much of | `check_booking`, `check_limit` |
 | Something that is done only after a person said yes | `check_approval` |
 | A subscription that charges for each period | `check_subscription` |
@@ -292,6 +293,35 @@ def test_no_money_goes_back_twice():
 
 `send(amount)` stands for the bank. It may raise `WorkFailed`: the bank refused, and no money went. Or it raises `TimeoutError`: the bank said nothing, and the money may have gone. With `send(amount, key=...)` it sends nothing twice for the same key, as banks and payment providers with idempotency keys do. Whatever is sent counts for the request at hand. The same request may come again, and all of them together may ask for more than was paid.
 
+## Orders
+
+A customer pays, the bank tells you so, and you send the parcel or issue the licence. That may happen once, only for the full price, and not if the order was cancelled.
+
+```python
+from vow_check import check_order
+
+def test_an_order_is_sent_once():
+    def make(world, due):
+        shop = Shop(world.folder / "shop.db", price=due)
+
+        def pay(payment, issue):                       # the bank says that a payment has come
+            shop.paid(payment.id, payment.amount, send=issue)
+
+        def refund(request, send):                     # somebody asks for money back
+            shop.refund(request.id, request.amount, bank=send)
+
+        return pay, shop.cancel, refund                # or only `pay`, `(pay, cancel)`, `(pay, None, refund)`
+
+    check_order(make, due=100)
+```
+
+- The bank may tell of the same payment again, also while the first worker is at it. A second payment with another `id` may come too, and a payment may be too small. Payments that are too small aren't added up.
+- Call `issue()` where you would send the parcel. It may raise `WorkFailed`: nothing was sent. If it raises `TimeoutError`, it may have been sent. If the other side takes an idempotency key, pass `key=...`, and it does nothing twice for the same key.
+- `cancel()` returns `False` if it is too late, because the order was paid. Returning nothing means that it is cancelled, and then it may not be issued any more, nor may it have been issued before.
+- `refund(request, send)` is as in [`check_refund`](#refunds), and a request may also come before the payment. Runs with refunds have only one payment, so that it is clear how much may go back.
+
+An order that was paid and never issued isn't reported, and neither is a payment that nobody gave back.
+
 ## Bookings
 
 Two customers must never be told that the same thing is theirs: a seat, a table, a username.
@@ -464,6 +494,8 @@ The story is the shortest one that it found, and turns that the bug doesn't need
 | again after the job was done | Your code returned normally after the work, and later did it once more |
 | more often than the limit allows | You passed `limit`, and there were more tries |
 | went back for … | A request got more than it asked for, or all of them more than was paid (`check_refund`) |
+| was issued twice, was issued after …, was issued for … | An order was fulfilled again, after it had been cancelled, or for less than its price (`check_order`) |
+| went back, and only … was paid | More money went back than came for the order, or it went back before any came (`check_order`) |
 | was told yes while it is …'s | Two customers have it (`check_booking`) |
 | was done for the question …, but … | There was no yes for it, the yes was used up, or it had been called off (`check_approval`) |
 | was charged twice, was charged after … | A period cost money more than once, or after a cancellation (`check_subscription`) |

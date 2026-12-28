@@ -7,12 +7,14 @@ from .checks import Broken, Message, Report, TooFewRuns, WorkFailed, check_job, 
 from .client import Core, CoreError
 from .handler import check_handler
 from .log import Finding, LogError, LogReport, check_log
+from .order import Payment, check_order
 from .refund import Request, check_refund
 from .rule import check_rule
 from .subscription import check_subscription
 
 __all__ = [
-    "Broken", "Call", "Core", "CoreError", "Finding", "LogError", "LogReport", "Message", "Report", "Request",
-    "TooFewRuns", "WorkFailed", "check_agent", "check_approval", "check_booking", "check_handler", "check_job",
-    "check_limit", "check_log", "check_refund", "check_rule", "check_subscription", "proved",
+    "Broken", "Call", "Core", "CoreError", "Finding", "LogError", "LogReport", "Message", "Payment", "Report",
+    "Request", "TooFewRuns", "WorkFailed", "check_agent", "check_approval", "check_booking", "check_handler",
+    "check_job", "check_limit", "check_log", "check_order", "check_refund", "check_rule", "check_subscription",
+    "proved",
 ]
