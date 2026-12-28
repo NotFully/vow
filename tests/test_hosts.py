@@ -1080,7 +1080,8 @@ def look_further(full):
             print(f"[ok] vow-check, {name}, {places}: {report}", flush=True)
     for name, check in [
         ("a journal without its lock", lambda: check_job(job_once(Unlocked), limit=3, **options | {"seconds": 120})),
-        ("a stuck refund that nobody sees", lambda: check_rule(refund_killed(None), **killed | {"seconds": 120})),
+        # With stops in the host only, the runs that go through its places come to the right one, whatever chance brings.
+        ("a stuck refund that nobody sees", lambda: check_rule(refund_killed(None), **killed | {"watch": [example_host], "seconds": 120})),
     ]:
         try:
             check()
