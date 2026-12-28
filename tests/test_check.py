@@ -12,6 +12,7 @@ import threading
 import time
 import warnings
 from pathlib import Path
+from types import SimpleNamespace
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "python"))
@@ -1463,6 +1464,20 @@ def leaves_out_what_a_story_does_not_need():
     print("[ok] a story leaves out what it doesn't need", flush=True)
 
 
+def goes_through_every_place():
+    world = SimpleNamespace(_cutter=SimpleNamespace(proxies=[]))
+    for places in (1, 99, 100, 101, 250, 5000):
+        tried, complete, seen = [], [], set()
+        for plan in checks.plans(tried, complete):
+            if complete:
+                break
+            tried[:] = [SimpleNamespace(world=world, reached=plan.stop <= places)]
+            seen.add((plan.what, plan.stop))
+        assert complete == [places <= checks.STOPS], (places, complete)
+        assert seen >= {(what, stop) for what in checks.WAYS for stop in range(1, min(places, checks.STOPS) + 1)}, places
+    print("[ok] goes through every place, also of long code", flush=True)
+
+
 def main():
     chosen = sys.argv[1] if len(sys.argv) > 1 else ""
     warnings.simplefilter("ignore", TooFewRuns)  # these checks are short
@@ -1500,6 +1515,7 @@ def main():
     assert not os.environ.get("VOW_CHECK_PLAIN") or not proved()
     if chosen != "right":
         leaves_out_what_a_story_does_not_need()
+        goes_through_every_place()
         tells_what_it_missed()
         sleepers()
         long_loops()
