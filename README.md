@@ -311,7 +311,7 @@ To review one, read the `ensures` lines in `src/main.rt` first, then `specs/Lib.
 
 Each process is also a program that reads commands as text and prints effects, so any language can call it. There is a small [Python client](python/vow_core):
 
-The proved programs and a journal for Python, on x86-64 Linux: `pip install vow-core`.
+The programs and a journal for Python, on Linux and macOS: `pip install vow-core`.
 
 ```python
 from vow_core import Core
@@ -386,7 +386,7 @@ The examples are small on purpose. Times are what the host says they are. A stoc
 
 **Can the state hold a list?** Not yet, since states and commands have to be `Copy`. Run one process for each item instead, as `refund` does for each ticket.
 
-**What about macOS, Windows or ARM?** They aren't supported here.
+**What about macOS, Windows or ARM?** Rattle proves programs for x86-64 Linux only, so you need that to write a process of your own. The package [`vow-core`](python/vow_core) also runs on a Mac and on ARM Linux. There only the logic is proved: the ordinary Rust compiler builds the programs from the same proved code, and that they answer the same as the proved ones is tested. Windows isn't supported.
 
 **A proof fails, and I don't see why.** Read the values in the message first, since they often are a real bug. If they are impossible, the proof lacks a fact about the state. Write it into `Valid` in the spec, as [`job`](examples/job) does with `job.tries ≤ job.limit`. Then `stays` needs `grind_qf` instead of `tt`, and the last proofs `omega` instead of their `tt`. Rattle's own [skill for writing proofs](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) is a good reference.
 

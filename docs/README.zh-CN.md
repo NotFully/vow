@@ -311,7 +311,7 @@ printf 'coupon 2\nuse\nuse\nuse\n\n' | bin/promo   # discount, discount, used_up
 
 每个流程同时也是一个程序，它以文本读取命令并输出动作，因此任何语言都能调用。这里有一个小巧的 [Python 客户端](../python/vow_core)：
 
-在 x86-64 Linux 上，用 `pip install vow-core` 即可安装经过证明的程序和 Python 日志。
+在 Linux 和 macOS 上，用 `pip install vow-core` 即可安装这些程序和 Python 日志。
 
 ```python
 from vow_core import Core
@@ -386,7 +386,7 @@ rattle_binary(
 
 **状态里可以放列表吗？** 暂时不行，因为状态和命令必须是 `Copy`。请为每个条目运行一个流程，就像 `refund` 对每张票所做的那样。
 
-**macOS、Windows 或 ARM 呢？** 这里不支持。
+**macOS、Windows 或 ARM 呢？** Rattle 只能证明 x86-64 Linux 上的程序，因此编写自己的流程需要该系统。[`vow-core`](../python/vow_core) 包也能在 Mac 和 ARM Linux 上运行。在那里，被证明的只有逻辑：程序由普通的 Rust 编译器从同一份经过证明的代码构建，它们的回答与经过证明的程序一致，这一点由测试检查。Windows 不受支持。
 
 **证明失败了，我看不出原因。** 先看消息中的数值，它们往往就是真正的错误。如果这些数值不可能出现，说明证明缺少一个关于状态的事实。请把它写进规约中的 `Valid`，就像 [`job`](../examples/job) 对 `job.tries ≤ job.limit` 所做的那样。这时 `stays` 需要用 `grind_qf` 代替 `tt`，最后的证明则用 `omega` 代替其中的 `tt`。Rattle 自带的[编写证明的技能文档](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md)是很好的参考。
 

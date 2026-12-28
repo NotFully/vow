@@ -1,0 +1,23 @@
+name: plain
+# The package vow-core for the systems that Rattle has no target for, built by rustc from the proved code. A pull request
+# tries it on Linux. The Macs, of which GitHub has few, come once a week, by hand, and before each release of vow-core.
+on:
+  workflow_call:
+  workflow_dispatch:
+  pull_request:
+  schedule:
+    - cron: "47 5 * * 1"
+permissions:
+  contents: read
+jobs:
+  linux:
+    uses: ./.github/workflows/plain-wheel.yml
+    with: {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
+  mac-arm:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/plain-wheel.yml
+    with: {runner: macos-15, target: aarch64-apple-darwin}
+  mac-intel:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/plain-wheel.yml
+    with: {runner: macos-15-intel, target: x86_64-apple-darwin}

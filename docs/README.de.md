@@ -311,7 +311,7 @@ Um ein Beispiel zu prüfen, lies zuerst die `ensures`-Zeilen in `src/main.rt` un
 
 Jeder Prozess ist auch ein Programm, das Befehle als Text liest und Aktionen ausgibt. Du kannst ihn also aus jeder Sprache aufrufen. Es gibt einen kleinen [Python-Client](../python/vow_core):
 
-Die bewiesenen Programme und ein Journal für Python, auf Linux mit x86-64: `pip install vow-core`.
+Die Programme und ein Journal für Python, auf Linux und macOS: `pip install vow-core`.
 
 ```python
 from vow_core import Core
@@ -386,7 +386,7 @@ Die Beispiele sind mit Absicht klein. Uhrzeiten sind die, die der Host nennt. Ei
 
 **Kann der Zustand eine Liste enthalten?** Noch nicht, denn Zustände und Befehle müssen `Copy` sein. Nimm stattdessen einen Prozess pro Element, wie `refund` pro Ticket.
 
-**Was ist mit macOS, Windows oder ARM?** Das wird hier nicht unterstützt.
+**Was ist mit macOS, Windows oder ARM?** Rattle beweist nur Programme für Linux mit x86-64. Das brauchst du also, um einen eigenen Prozess zu schreiben. Das Paket [`vow-core`](../python/vow_core) läuft auch auf dem Mac und auf Linux mit ARM. Dort ist nur die Logik bewiesen: Der gewöhnliche Rust-Compiler baut die Programme aus demselben bewiesenen Code, und dass sie dasselbe antworten wie die bewiesenen, ist getestet. Windows wird nicht unterstützt.
 
 **Ein Beweis schlägt fehl, und ich sehe nicht, warum.** Schau zuerst auf die Werte in der Meldung, denn oft sind sie ein echter Fehler. Sind sie unmöglich, fehlt dem Beweis eine Tatsache über den Zustand. Schreib sie in der Spezifikation in `Valid`, wie [`job`](../examples/job) es mit `job.tries ≤ job.limit` tut. Dann braucht `stays` statt `tt` ein `grind_qf`, und die letzten Beweise brauchen statt ihres `tt` ein `omega`. Rattles eigene [Anleitung zum Beweisen](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) ist ein gutes Nachschlagewerk.
 

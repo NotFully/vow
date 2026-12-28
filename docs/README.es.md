@@ -311,7 +311,7 @@ Para revisar un ejemplo, lee primero las líneas `ensures` de `src/main.rt` y lu
 
 Cada proceso es también un programa que lee comandos como texto e imprime efectos, así que puedes llamarlo desde cualquier lenguaje. Hay un pequeño [cliente de Python](../python/vow_core):
 
-Los programas demostrados y un diario para Python, en Linux x86-64: `pip install vow-core`.
+Los programas y un diario para Python, en Linux y macOS: `pip install vow-core`.
 
 ```python
 from vow_core import Core
@@ -386,7 +386,7 @@ Los ejemplos son pequeños a propósito. Las horas son las que indica el host. U
 
 **¿Puede el estado contener una lista?** Todavía no, porque los estados y los comandos tienen que ser `Copy`. Usa un proceso por elemento, como hace `refund` con cada entrada.
 
-**¿Y macOS, Windows o ARM?** Aquí no están soportados.
+**¿Y macOS, Windows o ARM?** Rattle solo demuestra programas para Linux x86-64, así que lo necesitas para escribir un proceso propio. El paquete [`vow-core`](../python/vow_core) también funciona en Mac y en Linux ARM. Allí solo está demostrada la lógica: el compilador normal de Rust construye los programas a partir del mismo código demostrado, y que respondan lo mismo que los demostrados está comprobado con pruebas. Windows no está soportado.
 
 **Una demostración falla y no veo por qué.** Mira primero los valores del mensaje, porque a menudo son un error real. Si son imposibles, a la demostración le falta un hecho sobre el estado. Escríbelo en `Valid`, en la especificación, como hace [`job`](../examples/job) con `job.tries ≤ job.limit`. Entonces `stays` necesita `grind_qf` en lugar de `tt`, y las últimas demostraciones `omega` en lugar de su `tt`. La [guía de Rattle para escribir demostraciones](https://github.com/anthropics/rattle/blob/main/skills/rattle/SKILL.md) es una buena referencia.
 

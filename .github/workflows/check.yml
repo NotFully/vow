@@ -81,4 +81,4 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/core" && "$RUNNER_TEMP/core/bin/pip" -q install dist/core/*.whl "psycopg[binary]==3.3.10"
           cp python/example_host.py tests/installed_core.py "$RUNNER_TEMP"
           cd / && "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/example_host.py"
-          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py"
+          "$RUNNER_TEMP/core/bin/python" "$RUNNER_TEMP/installed_core.py" proved

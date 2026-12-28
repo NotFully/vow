@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "vow-core"
-version = "0.1.0"
+version = "0.2.0"
 description = "Formally proved cores for refunds, orders, jobs, approvals and more, and a journal in SQLite or Postgres that keeps their decisions through crashes"
 readme = "README.md"
 requires-python = ">=3.9"
@@ -15,6 +15,7 @@ keywords = ["idempotency", "payments", "jobs", "agents", "crash-safety", "formal
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Developers",
+    "Operating System :: MacOS",
     "Operating System :: POSIX :: Linux",
     "Programming Language :: Python :: 3",
 ]
