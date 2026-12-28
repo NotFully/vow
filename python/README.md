@@ -40,6 +40,7 @@ For money, bookings, approvals and jobs, a formally proved program is the judge:
 - `check_job` is for what must not happen twice: payments, emails, calls to an LLM, anything with retries.
 - `check_limit` is for what must not be given out more often than there is: coupons, places, licences.
 - `check_refund` is for money that goes back: never more than was paid, also if the bank says nothing.
+- `check_order` is for what is sent once it is paid: only once, for the full price, and not if it was cancelled.
 - `check_booking` is for what one customer at a time may have, with or without holds that end.
 - `check_approval` is for what needs a person's yes: a payout, a deployment, a tool that an agent calls.
 - `check_subscription` is for what is charged each month: no period twice, and nothing after it was cancelled.

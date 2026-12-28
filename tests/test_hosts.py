@@ -25,7 +25,7 @@ import example_host  # noqa: E402
 from example_host import (  # noqa: E402
     act, bill, cancel, catch_up, confirm, give_back, guarded, hold, order, refund, release, revoke, settle, stop, take, work,
 )
-from vow_check import Broken, TooFewRuns, check_agent, check_booking, check_handler, check_job, check_limit, check_rule, check_subscription  # noqa: E402
+from vow_check import Broken, TooFewRuns, check_agent, check_booking, check_handler, check_job, check_limit, check_order, check_rule, check_subscription  # noqa: E402
 from vow_core import Core, Journal, Unfinished, journal as sqlite_journal  # noqa: E402
 
 
@@ -924,6 +924,37 @@ def subscription_judged(world):
     return due, lambda: not cancel(opened(), "S"), resume
 
 
+def order_judged(world, due):
+    opened = opener(world, "order", redo=True)
+
+    def asks(performs, command, source):
+        def shop(name, effect, key):
+            if effect[0] in ("issue", "send_back"):
+                if effect[0] not in performs:
+                    raise Unfinished(f"{effect[0]} waits for another worker")
+                performs[effect[0]](*effect[2:], key=key)
+            return True
+
+        order(opened(), "O", due, command, source, shop)
+
+    def pay(payment, issue):
+        asks({"issue": issue}, f"pay {payment.id.split('-')[1]} {payment.amount}", payment.delivery)
+
+    def refund(request, send):
+        asks({"send_back": send}, f"refund {request.id.split('-')[1]} {request.amount}", request.delivery)
+
+    def cancels():
+        journal = opened()
+        try:
+            decision = journal.tell("O", f"order {due}", "cancel")
+        except Unfinished:
+            return False  # there is something to finish first
+        journal.finish(decision)
+        return decision.effect[0] != "refused"
+
+    return pay, cancels, refund
+
+
 def agent_judged(world, budget):
     opened = opener(world, "agent", performs={"perform"})
 
@@ -1055,6 +1086,7 @@ def look_further(full):
         ("order host, by kill -9", lambda: check_handler(orders_killed, **killed)),
         ("subscription host, by kill -9", lambda: check_rule(bills_killed, **killed)),
         ("agent host, by kill -9", lambda: check_rule(agent_killed, **killed)),
+        ("order host, by a proved core", lambda: check_order(order_judged, 5000, **options)),
         ("subscription host, by a proved core", lambda: check_subscription(subscription_judged, **options)),
         ("agent host, by proved cores", lambda: check_agent(agent_judged, **options)),
         ("booking host, by a proved core", lambda: check_booking(booking_judged, hold_for=60, **options)),
