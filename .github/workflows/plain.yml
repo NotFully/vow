@@ -1,0 +1,29 @@
+name: plain
+# A trial: the proved code of the cores, built with rustc for systems that Rattle has no target for.
+on:
+  push:
+    branches: [probe-mac-arm]
+permissions:
+  contents: read
+jobs:
+  plain:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl}
+          - {runner: macos-15, target: aarch64-apple-darwin}
+          - {runner: macos-15-intel, target: x86_64-apple-darwin}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - run: rustup target add ${{ matrix.target }} && rustc -vV && uname -a && python3 --version
+      - run: python3 tools/plain.py --target ${{ matrix.target }} --bin bin && file bin/* && ls -l bin
+      - name: The same bytes as the proved programs
+        run: python3 tests/test_plain.py --plain bin
+      - name: The same as the models
+        run: python3 tests/test_programs.py
+      - name: The example hosts, with their journal in SQLite
+        if: success() || failure()
+        run: python3 tests/test_hosts.py
