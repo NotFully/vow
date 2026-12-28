@@ -68,7 +68,30 @@ class Plan(collections.namedtuple("Plan", "story what stop then", defaults=[0]))
         return cls(int(story), what, int(stop), int(other or 0))
 
 
+class Short(collections.namedtuple("Short", "story without")):
+    """The run of the seed `story`, which is up to chance, `without` some of its turns."""
+
+    def __str__(self):
+        spans = []
+        for turn in self.without:
+            if spans and spans[-1][1] == turn - 1:
+                spans[-1][1] = turn
+            else:
+                spans.append([turn, turn])
+        return f"{self.story}-without-" + ".".join(f"{a}" if a == b else f"{a}-{b}" for a, b in spans)
+
+    @classmethod
+    def read(cls, text):
+        """None if it isn't such a seed."""
+        found = re.fullmatch(r"(\d+)-without-(\d+(?:-\d+)?(?:\.\d+(?:-\d+)?)*)", text)
+        if not found:
+            return None
+        spans = [[int(turn) for turn in span.split("-")] for span in found[2].split(".")]
+        return cls(int(found[1]), tuple(turn for span in spans for turn in range(span[0], span[-1] + 1)))
+
+
 WAYS = ("waits", "dies", "passes")
+SHORTEN = 3  # seconds for leaving out what a story doesn't need
 TRIES = 5  # of a given seed, since a matter of milliseconds may not show the first time
 STOPS = 199  # of one worker, that are tried one after the other
 
@@ -102,10 +125,13 @@ class _Run:
         self.world, self.broken, self.acts, self.crashes, self.worked = new_world(processes), None, 0, 0, False
         self.completed, self.errors, self.error, self.returns, self.returned = 0, 0, None, 0, 0
         self.plan, self.reached = seed if isinstance(seed, Plan) else None, False
-        self.explorer = Explorer(self.plan.story if self.plan else seed, self.world, watched, workers)
+        self.story = seed if isinstance(seed, int) else seed.story
+        self.without, self.played = frozenset(seed.without if isinstance(seed, Short) else ()), []
+        self.whose = {}  # turn: the worker who came or went on
+        self.explorer = Explorer(self.story, self.world, watched, workers)
         self.random = self.explorer.random
         self.cutter = self.world._cutter
-        self.cutter.seed, self.cutter.tell = seed, self.explorer.cut
+        self.cutter.seed, self.cutter.tell = seed if self.plan else self.story, self.explorer.cut
         try:
             self.code = make(self.world)
         except BaseException:
@@ -118,6 +144,22 @@ class _Run:
 
     def tell(self, command):
         return self.book.tell(command)
+
+    def turns(self, number):
+        """The turns of a run that is up to chance. Each has luck of its own, so one can be left out and the others
+        stay much as they were."""
+        for turn in range(number):
+            if turn not in self.without:
+                self.random.seed(f"{self.story} {turn}")
+                self.played.append(turn)
+                self.explorer.turn, self.explorer.moved = turn, None
+                yield turn
+                self.whose[turn] = self.explorer.moved
+        self.random.seed(f"{self.story} end")
+
+    def pick(self, ready):
+        """One of them by chance, and mostly the same one if somebody else had never come."""
+        return max(ready, key=lambda worker: random.Random(f"{self.story} {self.explorer.turn} {worker.born}").random())
 
     def close(self):
         try:
@@ -147,7 +189,7 @@ def explore(new_book, make, drive, runs, seconds, seed, watch, workers, act="cal
 def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, act, judge, processes):
     __tracebackhide__ = True  # pytest shows the story, and not our code
     began = time.monotonic()
-    done, worst, first, until, stuck, tried, complete = [], None, None, None, [], [], []
+    done, worst, lucky, first, until, stuck, tried, complete = [], None, None, None, None, [], [], []
 
     def same_again(number):
         """Whether the seed shows a bug a second time. It may not, if it was a matter of milliseconds."""
@@ -160,8 +202,46 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
             run.close()
         return bool(run.broken)
 
+    def shorter(run):
+        """The same bug with fewer turns: leaves out all those of one worker, or half of them, a quarter, and so on."""
+        end, tried_before = time.monotonic() + SHORTEN, set()
+
+        def ways():
+            for worker in dict.fromkeys(run.whose.values()):
+                yield [turn for turn in run.played if run.whose.get(turn) is worker]
+            size = len(run.played)
+            while size > 1:
+                size = (size + 1) // 2
+                for at in range(0, len(run.played), size):
+                    yield run.played[at:at + size]
+
+        def better():
+            for turns in ways():
+                without = tuple(sorted(run.without.union(turns)))
+                if without in tried_before:
+                    continue
+                if time.monotonic() > end:
+                    return None
+                tried_before.add(without)
+                other = _Run(new_book(), Short(run.story, without), make, watched, workers, processes)
+                try:
+                    drive(other)
+                except Hung:
+                    return None  # waiting for that again and again takes too long
+                finally:
+                    other.close()
+                if other.broken and len(other.explorer.events) <= len(run.explorer.events) and same_again(other.seed):
+                    other.steady = True
+                    done.append(other)
+                    return other
+            return None
+
+        while found := better():
+            run = found
+        return run
+
     if isinstance(seed, str):
-        seed = Plan.read(seed)
+        seed = Short.read(seed) or Plan.read(seed)
     # Half of the runs go through the places one after the other, and half are up to chance.
     each = itertools.chain.from_iterable(zip(itertools.count(), plans(tried, complete)))
     for number in [seed] * TRIES if seed is not None else itertools.islice(each, runs):
@@ -186,12 +266,17 @@ def _explore_all(new_book, make, drive, runs, seconds, seed, watched, workers, a
         if run.broken:
             # Look a little longer for a story that is easier to read, and longer still for one that comes again.
             run.steady = seed is not None or hung or same_again(number)
+            if not run.plan and not hung and run.steady and (
+                    lucky is None or len(run.explorer.events) < len(lucky.explorer.events)):
+                lucky = run
             if worst is None or (not run.steady, len(run.explorer.events)) < (not worst.steady, len(worst.explorer.events)):
                 worst = run
             if seed is not None:
                 break
             first = first or now
             until = first + (3 if worst.steady else 10)
+    if lucky and seed is None:
+        worst = min(worst, shorter(lucky), key=lambda run: (not run.steady, len(run.explorer.events)))
     # The plain model decided during the runs, to stop them in time. Now the proved core has the last word on each.
     by_proof = settle(book for run in done for book in run.books)
     if len(stuck) > len(done):
@@ -259,7 +344,7 @@ def _story(run):
     for number, (worker, text, place) in enumerate(kept, 1):
         lines.append(f"{number:3}. {worker + ' ' if worker else ''}{text}" + (f"\n       at {_place(place)}" if place else ""))
     told = [f"The core was told: {', '.join(run.book.commands)}"] if run.book else []
-    seed = repr(str(run.seed)) if run.plan else run.seed
+    seed = run.seed if isinstance(run.seed, int) else repr(str(run.seed))
     luck = "" if run.steady else "It was a matter of milliseconds, so it may take a few tries. "
     lines += ["", *told, f"{luck}To see it again, pass seed={seed}"]
     return "\n".join(lines)
@@ -387,7 +472,7 @@ def _drive_job(run, work_takes, must_finish, limit):
         follow(run, one_comes, passes=(1, 30, 600, 7200, 90000), idle=True)
     else:
         run.cutter.by_chance()
-    for _ in range(0 if run.plan else r.randint(2, 40 + 16 * (limit or 0))):
+    for _ in run.turns(0 if run.plan else r.randint(2, 40 + 16 * (limit or 0))):
         if run.broken:
             break
         ready = explorer.waiting()
@@ -398,7 +483,7 @@ def _drive_job(run, work_takes, must_finish, limit):
         if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and messages < most:
             one_comes()
         elif ready:
-            worker = r.choice(ready)
+            worker = run.pick(ready)
             explorer.resume(worker, "die" if worker.state == "paused" and r.random() < 0.15 else "go")
         elif explorer.live:
             explorer.wait()
@@ -455,7 +540,7 @@ def turns(run, number, begin, dying=0.1, passes=()):
 
     run.cutter.by_chance()
     resting, explorer.salt = {}, r.choice([None, r.random()])
-    for turn in range(number):
+    for turn in run.turns(number):
         if run.broken:
             return
         ready = explorer.waiting()
@@ -466,7 +551,7 @@ def turns(run, number, begin, dying=0.1, passes=()):
         elif len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and begin():
             continue
         elif ready:
-            worker = r.choice(ready)
+            worker = run.pick(ready)
             explorer.resume(worker, "die" if worker.state == "paused" and r.random() < dying else "go")
             if worker.state == "paused" and worker.place and explorer.is_hot(worker.place[1]) and r.random() < 0.7:
                 resting[worker] = turn + r.randint(5, 25)
@@ -702,14 +787,14 @@ def _drive_limit(run, limit):
             explorer.finish()
         return follow(run, one_comes)
     run.cutter.by_chance()
-    for _ in range(r.randint(5, 60 + 6 * limit)):
+    for _ in run.turns(r.randint(5, 60 + 6 * limit)):
         if run.broken:
             return
         ready = explorer.waiting()
         if len(explorer.live) < explorer.limit and (not ready or r.random() < 0.3) and started < 2 * limit + 6:
             one_comes()
         elif ready:
-            worker = r.choice(ready)
+            worker = run.pick(ready)
             explorer.resume(worker, "die" if worker.state == "paused" and r.random() < 0.05 else "go")
         elif explorer.live:
             explorer.wait()
